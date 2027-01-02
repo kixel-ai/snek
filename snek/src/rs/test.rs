@@ -165,6 +165,15 @@ fn library_cache_key_includes_missing_mir_and_goal() {
     };
     let key = super::library_key(b"name = \"lib\"", &[trusting], mir2rs::Goal::Speed);
     assert_ne!(first, key);
+    let checked = super::LibraryCrate {
+        name: "one".into(),
+        folder: Path::new("rattle/one").to_path_buf(),
+        manifest: b"[rs]\nchecked = true\n".to_vec(),
+        mir: None,
+        trusted: String::new(),
+    };
+    let checked_key = super::library_key(b"name = \"lib\"", &[checked], mir2rs::Goal::Speed);
+    assert_ne!(first, checked_key);
 }
 
 #[test]

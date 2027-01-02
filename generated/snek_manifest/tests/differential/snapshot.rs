@@ -170,7 +170,7 @@ records! {
     Generated { from, lang }
     Oracle { files, harness, checkout, ported, answers, count, profile, test }
     Foreign { image, sources, axioms, stack }
-    Rs { package, exports, interpreted, no_interp_reason, calls, shown, stand_ins, types, avx2, avx2_roots, zeroed, no_boundary_alloc, targets, test_32bit, wrappers, benches }
+    Rs { package, exports, interpreted, no_interp_reason, calls, shown, stand_ins, types, avx2, avx2_roots, zeroed, no_boundary_alloc, checked, targets, test_32bit, wrappers, benches }
     C { drivers, jni, exports, imports, opaque, handles, pointers, borrows, values, sources, host, python, node, interpreted, no_interp_reason, calls, shown }
     Bench { package, name, harness, checkout, pairs, threads }
     Ffi { exports, poll, refused, refused_by_python, parts, may_panic, async_functions }

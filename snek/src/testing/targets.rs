@@ -176,6 +176,12 @@ impl Target {
         level.is_some_and(|it| it == "z")
     }
 
+    /// Adapt a target that defaults to this repository's fixtures for an external workspace.
+    pub fn for_external_workspace(&mut self) {
+        self.only = None;
+        self.select = vec!["--tests"];
+    }
+
     /// The crates to test there, of these members of the workspace.
     pub fn crates(
         &self,
@@ -271,7 +277,7 @@ pub fn all(host: &Host) -> Vec<Target> {
         for target in &mut targets {
             if matches!(
                 target.name,
-                "debug" | "release" | "asan" | "avx2" | "no-avx2" | "no-fma"
+                "debug" | "release" | "checked" | "asan" | "avx2" | "no-avx2" | "no-fma"
             ) {
                 let flags = target.environment.entry("RUSTFLAGS".into()).or_default();
                 if !flags.is_empty() {
@@ -355,6 +361,23 @@ fn catalogue(triple: &str, os: &str) -> Vec<Target> {
             arguments: vec!["--release"],
             ..Target::new("release", "host", Runner::Host)
         },
+        // 64-bit release interpreter parity and runtime checks under opt-in checked mode.
+        Target {
+            arguments: vec!["--release"],
+            select: vec!["--test", "interpreter"],
+            runtime: Some(""),
+            only: Some(&[
+                "spike",
+                "boundary",
+                "slab",
+                "wire_simd",
+                "views",
+                "mir2rs_portability",
+                "moq_wire",
+            ]),
+            ..Target::new("checked", "host", Runner::Host)
+        }
+        .set("RUSTFLAGS", "--cfg mir2rs_checked"),
         vectors("scalar", "--cfg mir2rs_scalar"),
         vectors("avx2", "-Ctarget-feature=+avx2,+fma"),
         // What a CPU without AVX2 does with a build that also has code for it, and one with AVX2 but not FMA. Only these stop at an

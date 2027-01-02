@@ -123,6 +123,8 @@ fn unknown_fields_and_types() {
         ),
         (b'r', "[release.ffi]\ndemo=true", "table", "LibraryRelease"),
         (b'e', "[rs]\nexports=[]\nzeroed='c::T'", "array", "sequence"),
+        (b'e', "[rs]\nexports=[]\nchecked='true'", "boolean", "bool"),
+        (b'e', "[rs]\nexports=[]\nchecked=1", "boolean", "bool"),
         (
             b'e',
             "[rs]\nexports=[]\n[rs.types]\n'c::Op'={ name='A' }",

@@ -253,6 +253,7 @@ fn all_but_miri_and_the_interpreter_run_unasked() {
     let expected = [
         "debug",
         "release",
+        "checked",
         "scalar",
         "avx2",
         "no-avx2",
@@ -288,7 +289,7 @@ fn a_host_names_what_it_cannot_run() {
         let chosen = choose(&arm, &asked(&["host"])).unwrap();
         assert_eq!(
             names(&chosen),
-            ["debug", "release", "scalar", "simd128", "neon"]
+            ["debug", "release", "checked", "scalar", "simd128", "neon"]
         );
         let neon = named(&arm, "neon").unwrap();
         assert_eq!(neon.emulator, None);

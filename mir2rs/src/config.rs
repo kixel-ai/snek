@@ -2,7 +2,7 @@
 
 use crate::cache;
 use crate::emit::Goal;
-use crate::{API_LINTS, DOC_LINTS, runtime};
+use crate::{API_LINTS, CHECKED_HEADER, DOC_LINTS, runtime_for};
 use rattle_ir::modules;
 use rattle_ir::pkg::VerifiedPackage;
 use rattle_ir::proof::{self, Committed, HASH, read};
@@ -68,6 +68,7 @@ struct Metadata {
 /// includes. This build script owns the regular files in that directory, including any left from older translations.
 pub fn build() -> ExitCode {
     crate::wasm::check_wasm();
+    println!("cargo::rustc-check-cfg=cfg(mir2rs_checked)");
     println!("cargo::rustc-check-cfg=cfg(mir2rs_scalar)");
     println!("cargo::rustc-check-cfg=cfg(mir2rs_test_sets)");
     let variable = |name: &str| std::env::var_os(name).ok_or(format!("Cargo sets no {name}"));
@@ -666,6 +667,7 @@ pub fn generate(
 }
 /// The names and the text of the files of a library's Rust.
 pub fn files(own: &Library, goal: Goal) -> Result<[(&'static str, String); 6]> {
+    let checked = own.checked()?;
     let unit = own
         .lower(&[rattle_lower::mono::RuntimeHook::HasKept])?
         .finalize()?;
@@ -677,9 +679,11 @@ pub fn files(own: &Library, goal: Goal) -> Result<[(&'static str, String); 6]> {
             modules: own.modules(),
             entries: &[],
             goal,
+            checked,
         },
     )?;
     // Rattle proved the MIR against its own crates, so their contracts are all that it says of the Rust in their place.
+    let mode = if checked { CHECKED_HEADER } else { "" };
     let mut trust = String::new();
     for (of, module) in own.stand_ins() {
         trust += &format!(
@@ -688,7 +692,7 @@ pub fn files(own: &Library, goal: Goal) -> Result<[(&'static str, String); 6]> {
     }
     let library = format!(
         "// Written by mir2rs. Don't edit it.\n\
-         // Rattle proved the MIR that this is made of, for a 64-bit `core` and `alloc`. mir2rs and rustc are only tested.\n{trust}\
+         // Rattle proved the MIR that this is made of, for a 64-bit `core` and `alloc`. mir2rs and rustc are only tested.\n{mode}{trust}\
          mod api;\nmod mir;\n\
          #[allow(dead_code, improper_ctypes_definitions, unused_imports, unused_macros)]\n\
          mod rt;\n\
@@ -701,18 +705,21 @@ pub fn files(own: &Library, goal: Goal) -> Result<[(&'static str, String); 6]> {
         _ => "",
     };
     let api = format!(
-        "// Written by mir2rs. Don't edit it.\n{trust}{API_LINTS}{DOC_LINTS}\n{uses}{}\n",
+        "// Written by mir2rs. Don't edit it.\n{mode}{trust}{API_LINTS}{DOC_LINTS}\n{uses}{}\n",
         output.library.trim_end()
     );
-    let [(rt, rt_text), (simd, simd_text)] = runtime();
+    let [(rt, rt_text), (simd, simd_text)] = runtime_for(checked)?;
     Ok([
         ("api.rs", api),
         ("lib.rs", library),
-        ("mir.rs", crate::module(&output.mir)),
+        ("mir.rs", crate::module(&output.mir, checked)),
         // The items come last.
         (
             MAP,
-            output.map.after(crate::module("").lines().count()).text(),
+            output
+                .map
+                .after(crate::module("", checked).lines().count())
+                .text(),
         ),
         (rt, rt_text),
         (simd, simd_text),

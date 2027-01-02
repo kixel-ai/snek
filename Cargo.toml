@@ -45,6 +45,7 @@ repository = "https://github.com/kixel-ai/snek"
 [workspace.lints.rust]
 # Translations use no vector registers with `mir2rs_scalar`, which the benchmarks compare. `record/choose.py` sets the other.
 unexpected_cfgs = { level = "warn", check-cfg = [
+  "cfg(mir2rs_checked)",
   "cfg(mir2rs_choosing)",
   "cfg(mir2rs_scalar)",
   "cfg(mir2rs_test_sets)",

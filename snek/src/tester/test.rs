@@ -1309,3 +1309,92 @@ fn simd128_checks_the_refusal_only_where_the_fixture_lives() {
     assert_eq!(fixed.emulator, Some("wasmtime"));
     assert!(fixed.refuses.is_empty());
 }
+
+#[test]
+fn checked_target_works_for_external_workspaces() -> Result<()> {
+    let (_folder, root) = external();
+    let processes = processes(&[]);
+    let checkout = Checkout::open(&Repo::at(root)?, &processes, None)?;
+    assert!(!checkout.workspace.has_translator());
+    let host = Host {
+        arch: "aarch64",
+        os: "linux",
+        triple: "aarch64-unknown-linux-gnu".into(),
+        has_aarch32: false,
+        has_simd128: true,
+    };
+
+    // Default and `--target host` drop the in-repo `checked` fixture target in external repos,
+    // so `deciding::parts` succeeds on every remaining target.
+    for asked in [vec![], vec!["host".to_owned()]] {
+        let words = Words {
+            miri_budget: false,
+            targets: asked,
+            strict_targets: false,
+            crates: vec![],
+            cargo: vec![],
+            no_cache: false,
+            allow_stale_mir: false,
+        };
+        let mut chosen = snek::testing::targets::choose(&host, &words.targets)?;
+        assert!(chosen.targets.iter().any(|it| it.name == "checked"));
+        words.select_checked(&mut chosen, false);
+        assert!(!chosen.targets.iter().any(|it| it.name == "checked"));
+        for target in &chosen.targets {
+            if matches!(target.name, "debug" | "release") {
+                let parts = deciding::parts(&checkout, target, &BTreeSet::new())?;
+                assert!(parts.contains(&Part::Crate("app".into())));
+                assert!(parts.contains(&Part::Crate("low".into())));
+            }
+        }
+    }
+
+    // Explicit `--target checked` in an external repo adapts `checked` to test that repo's own host crates.
+    let explicit = Words {
+        miri_budget: false,
+        targets: vec!["checked".to_owned()],
+        strict_targets: true,
+        crates: vec![],
+        cargo: vec![],
+        no_cache: false,
+        allow_stale_mir: false,
+    };
+    let mut chosen = snek::testing::targets::choose(&host, &explicit.targets)?;
+    // Negative control: before external adaptation, `deciding::parts` rejects the missing in-repo fixtures.
+    let err = deciding::parts(&checkout, &chosen.targets[0], &BTreeSet::new()).unwrap_err();
+    assert!(
+        err.to_string().contains("no crate of the workspace"),
+        "{err}"
+    );
+
+    explicit.select_checked(&mut chosen, false);
+    assert_eq!(chosen.targets.len(), 1);
+    assert_eq!(chosen.targets[0].name, "checked");
+    assert_eq!(chosen.targets[0].select, ["--tests"]);
+    let parts = deciding::parts(&checkout, &chosen.targets[0], &BTreeSet::new())?;
+    let release = named(&host, "release")?;
+    assert_eq!(
+        parts,
+        deciding::parts(&checkout, &release, &BTreeSet::new())?
+    );
+    assert!(parts.contains(&Part::Crate("app".into())));
+    assert!(parts.contains(&Part::Crate("low".into())));
+
+    // In-repo (`has_translator == true`), `select_checked` preserves the curated fixture list.
+    let mut in_repo = snek::testing::targets::choose(&host, &[])?;
+    let before = in_repo
+        .targets
+        .iter()
+        .find(|it| it.name == "checked")
+        .unwrap()
+        .settings();
+    explicit.select_checked(&mut in_repo, true);
+    let after = in_repo
+        .targets
+        .iter()
+        .find(|it| it.name == "checked")
+        .unwrap()
+        .settings();
+    assert_eq!(before, after);
+    Ok(())
+}

@@ -2,59 +2,104 @@
 //!
 //! A `strict` operator of MIR is undefined where it can't give the exact result, and Rattle proves that this never
 //! happens. That proof takes a `usize` to have 64 bits, since `core` and `alloc` have no 32-bit verdict yet. So
-//! [`must`] trusts it only there, and a debug build checks it even then. On a 32-bit target it is always checked.
+//! [`must`] trusts it only there by default, and a debug build checks it even then. On a 32-bit target, or in
+//! checked mode (`[rs] checked = true` or `--cfg mir2rs_checked`), it is always checked and aborts via `extern "C"`.
 
 use core::cell::UnsafeCell;
 use core::mem::MaybeUninit;
 use std::collections::TryReserveError;
 
+// BEGIN mir2rs_checked_mode
+macro_rules! checked_mode {
+    (checked $($item:tt)*) => {
+        #[cfg(any(not(target_pointer_width = "64"), mir2rs_checked))]
+        $($item)*
+    };
+    (if_checked $checked:block else $unchecked:block) => {{
+        #[cfg(any(not(target_pointer_width = "64"), mir2rs_checked))]
+        $checked
+        #[cfg(all(target_pointer_width = "64", not(mir2rs_checked)))]
+        $unchecked
+    }};
+    (if_release_unchecked $unchecked:block else $checked:block) => {
+        if cfg!(all(
+            target_pointer_width = "64",
+            not(debug_assertions),
+            not(mir2rs_checked)
+        ))
+            $unchecked
+        else
+            $checked
+    };
+    (if_debug_or_checked $checked:block) => {
+        if cfg!(any(
+            debug_assertions,
+            not(target_pointer_width = "64"),
+            mir2rs_checked
+        ))
+            $checked
+    };
+    (if_debug_or_opt_in_checked $checked:block) => {
+        if cfg!(any(debug_assertions, mir2rs_checked))
+            $checked
+    };
+}
+// END mir2rs_checked_mode
+pub(crate) use checked_mode;
+
 // ---- Facts that Rattle proved
 
 /// # Safety
-/// On a 64-bit target the condition has to hold. Elsewhere this aborts if it doesn't.
+/// On a 64-bit target (outside checked mode) the condition has to hold. Elsewhere this aborts if it doesn't.
 #[inline(always)]
 pub const unsafe fn must(condition: bool) {
-    #[cfg(target_pointer_width = "64")]
-    // SAFETY: the caller promises it.
-    unsafe {
-        core::hint::assert_unchecked(condition)
-    }
-    #[cfg(not(target_pointer_width = "64"))]
-    if !condition {
-        overflow()
-    }
+    checked_mode!(if_checked {
+        if !condition {
+            overflow()
+        }
+    } else {
+        // SAFETY: the caller promises it.
+        unsafe { core::hint::assert_unchecked(condition) }
+    })
 }
 
-#[cfg(not(target_pointer_width = "64"))]
-#[cold]
-#[inline(never)]
-const fn overflow() -> ! {
-    // Its frame is `extern "C"`, so this can't unwind into the translated code.
-    const extern "C" fn stop() -> ! {
-        panic!("arithmetic that Rattle proved only for 64-bit targets has overflowed")
+checked_mode! {
+    checked
+    #[cold]
+    #[inline(never)]
+    const fn overflow() -> ! {
+        // Its frame is `extern "C"`, so this can't unwind into the translated code.
+        const extern "C" fn stop() -> ! {
+            if cfg!(target_pointer_width = "64") {
+                panic!("checked MIR arithmetic or proof assumption failed")
+            } else {
+                panic!("arithmetic that Rattle proved only for 64-bit targets has overflowed")
+            }
+        }
+        stop()
     }
-    stop()
 }
 
 /// # Safety
-/// Nothing may reach it on a 64-bit target. Elsewhere this aborts if reached.
+/// Nothing may reach it on a 64-bit target (outside checked mode). Elsewhere this aborts if reached.
 #[inline(always)]
 pub const unsafe fn unreachable() -> ! {
-    #[cfg(target_pointer_width = "64")]
-    // SAFETY: the caller promises it.
-    unsafe {
-        core::hint::unreachable_unchecked()
-    }
-    #[cfg(not(target_pointer_width = "64"))]
-    {
+    checked_mode!(if_checked {
         // As in overflow(), the panic cannot unwind into translated code.
         #[cold]
         #[inline(never)]
         const extern "C" fn stop() -> ! {
-            panic!("reached an edge Rattle proved unreachable only for 64-bit targets")
+            if cfg!(target_pointer_width = "64") {
+                panic!("reached an edge Rattle proved unreachable")
+            } else {
+                panic!("reached an edge Rattle proved unreachable only for 64-bit targets")
+            }
         }
         stop()
-    }
+    } else {
+        // SAFETY: the caller promises it.
+        unsafe { core::hint::unreachable_unchecked() }
+    })
 }
 
 /// A number that Rattle's `usize` has room for. One that the target's doesn't stops the build.
@@ -152,29 +197,32 @@ macro_rules! ints {
         impl Int for $ty {
             #[inline(always)]
             unsafe fn add(self, other: Self) -> Self {
-                // SAFETY: the caller promises that it fits.
-                #[cfg(target_pointer_width = "64")]
-                return unsafe { self.unchecked_add(other) };
-                #[cfg(not(target_pointer_width = "64"))]
-                self.checked_add(other).unwrap_or_else(|| overflow())
+                checked_mode!(if_checked {
+                    self.checked_add(other).unwrap_or_else(|| overflow())
+                } else {
+                    // SAFETY: the caller promises that it fits.
+                    unsafe { self.unchecked_add(other) }
+                })
             }
 
             #[inline(always)]
             unsafe fn sub(self, other: Self) -> Self {
-                // SAFETY: the caller promises that it fits.
-                #[cfg(target_pointer_width = "64")]
-                return unsafe { self.unchecked_sub(other) };
-                #[cfg(not(target_pointer_width = "64"))]
-                self.checked_sub(other).unwrap_or_else(|| overflow())
+                checked_mode!(if_checked {
+                    self.checked_sub(other).unwrap_or_else(|| overflow())
+                } else {
+                    // SAFETY: the caller promises that it fits.
+                    unsafe { self.unchecked_sub(other) }
+                })
             }
 
             #[inline(always)]
             unsafe fn mul(self, other: Self) -> Self {
-                // SAFETY: the caller promises that it fits.
-                #[cfg(target_pointer_width = "64")]
-                return unsafe { self.unchecked_mul(other) };
-                #[cfg(not(target_pointer_width = "64"))]
-                self.checked_mul(other).unwrap_or_else(|| overflow())
+                checked_mode!(if_checked {
+                    self.checked_mul(other).unwrap_or_else(|| overflow())
+                } else {
+                    // SAFETY: the caller promises that it fits.
+                    unsafe { self.unchecked_mul(other) }
+                })
             }
 
             #[inline(always)]
@@ -239,13 +287,13 @@ pub(crate) use exact;
 macro_rules! float_to_int {
     ($value:expr, $from:ident, $to:ident) => {{
         let value: $from = $value;
-        if cfg!(any(debug_assertions, not(target_pointer_width = "64"))) {
+        $crate::rt::checked_mode!(if_debug_or_checked {
             // Half of the first number past the end is a power of two, so it is exact as a float. Twice that is too, or infinite.
             let half = ($to::MAX / 2 + 1) as $from;
             let whole = value.trunc();
             // No NaN is in any range.
             $crate::rt::must(whole >= $to::MIN as $from && whole < half * 2.0);
-        }
+        });
         value.to_int_unchecked::<$to>()
     }};
 }
@@ -617,7 +665,8 @@ pub unsafe fn non_null(it: *mut u8) -> *mut u8 {
 }
 
 /// The same for one that becomes a value's field, which LLVM would test for null, since that is how `None` is stored. On a
-/// 32-bit target [`must`] would only add a test of its own, so this does nothing there.
+/// 32-bit target [`must`] would only add a test of its own, so this does nothing there; on 64-bit checked mode [`non_null`]
+/// checks for null and aborts via [`must`].
 ///
 /// # Safety
 /// See [`must`].
@@ -630,13 +679,15 @@ pub unsafe fn non_null_field(it: *mut u8) -> *mut u8 {
     it
 }
 
-/// Wrapping arithmetic can give zero on 32 bits even when Rattle excluded it on 64.
-#[cfg(target_pointer_width = "32")]
-#[inline(always)]
-pub fn non_zero(valid: bool) {
-    if !valid {
-        // SAFETY: this aborts on 32-bit targets.
-        unsafe { unreachable() }
+checked_mode! {
+    checked
+    /// Wrapping arithmetic can give zero on 32 bits even when Rattle excluded it on 64; checked mode also runs this on 64 bits.
+    #[inline(always)]
+    pub fn non_zero(valid: bool) {
+        if !valid {
+            // SAFETY: this aborts on 32-bit targets and in checked mode.
+            unsafe { unreachable() }
+        }
     }
 }
 
@@ -770,9 +821,11 @@ pub unsafe fn field<E: Enum, T: Copy>(value: &E, variant: u32, offset: usize) ->
     let start = (&raw const *value).cast::<u8>();
     // SAFETY: the caller promises it.
     unsafe {
-        if cfg!(debug_assertions) && E::variant(start, true) != variant {
-            unreachable();
-        }
+        checked_mode!(if_debug_or_opt_in_checked {
+            if E::variant(start, true) != variant {
+                unreachable();
+            }
+        });
         *start.add(offset).cast::<T>()
     }
 }

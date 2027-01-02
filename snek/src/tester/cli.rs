@@ -64,6 +64,23 @@ impl Words {
         Ok(())
     }
 
+    /// Only this repository has the curated `checked` fixture list. External workspaces skip
+    /// `checked` by default and test their own host crates when `--target checked` is requested.
+    pub(super) fn select_checked(&self, chosen: &mut Chosen, has_translator: bool) {
+        if has_translator {
+            return;
+        }
+        if self.targets.iter().any(|it| it == "checked") {
+            for target in &mut chosen.targets {
+                if target.name == "checked" {
+                    target.for_external_workspace();
+                }
+            }
+        } else {
+            chosen.targets.retain(|it| it.name != "checked");
+        }
+    }
+
     /// Whether Rattle's own interpreter runs the crates too.
     pub fn is_interpreted(&self) -> bool {
         self.targets.iter().any(|it| it == INTERPRETER)

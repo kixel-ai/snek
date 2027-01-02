@@ -70,6 +70,9 @@ pub struct Library {
     aliases: Aliases,
     /// The audited C functions behind its driver facades, if it has any. Only the glue of a language can link those.
     drivers: Option<CheckedBinding>,
+    /// Whether `[rs] checked = true` was set on this crate or agreed across `[rs]` members of a library.
+    /// Recorded as an error on disagreement so only Rust codegen (`mir2rs`), which consumes it, refuses a mix.
+    checked: Result<bool>,
 }
 
 /// A lone crate exports at the root. Every module of a multi-crate library has a name.
@@ -148,6 +151,9 @@ impl Library {
     }
     pub fn drivers(&self) -> Option<&CheckedBinding> {
         self.drivers.as_ref()
+    }
+    pub fn checked(&self) -> Result<bool> {
+        self.checked.clone()
     }
     pub fn into_package(self) -> Package {
         Package {
@@ -326,6 +332,7 @@ impl Library {
             is_whole: exports.is_none(),
             aliases: config::aliases(folder)?,
             drivers,
+            checked: Ok(own.checked),
         })
     }
 
@@ -363,10 +370,19 @@ impl Library {
         // Each name with the crate that gives it.
         let mut types: BTreeMap<String, (String, &str)> = BTreeMap::new();
         let mut aliases = Aliases::default();
+        let mut checked_on: Option<&str> = None;
+        let mut checked_off: Option<&str> = None;
         for it in &manifest.crates {
             let folder = config::named(&repository, &it.of)?;
             crate_folders.insert(it.of.clone(), folder.clone());
             let (own, _) = config::read_for(&folder, ffi)?;
+            if let Some(rs) = &own {
+                if rs.checked {
+                    checked_on.get_or_insert(&it.of);
+                } else {
+                    checked_off.get_or_insert(&it.of);
+                }
+            }
             aliases = aliases.join(config::aliases(&folder)?)?;
             if folder.join(HASH).exists() {
                 let failed = |error| format!("{}: {error}", it.of);
@@ -424,6 +440,13 @@ impl Library {
             }
         }
         library.name = manifest.name;
+        library.checked = match (checked_on, checked_off) {
+            (Some(on), Some(off)) => Err(format!(
+                "`[rs] checked` is true for `{on}` and false for `{off}`; set `checked = true` on every `[rs]` member or pass `--cfg mir2rs_checked`"
+            )),
+            (Some(_), None) => Ok(true),
+            (None, _) => Ok(false),
+        };
         is_name(&library.name)?;
         Ok(library)
     }

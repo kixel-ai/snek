@@ -39,6 +39,31 @@ pub use rattle_ir::proof::{load, store};
 pub use rattle_ir::syntax::Program;
 use rattle_ir::{interface, layout, syntax, types};
 
+const CHECKED_MODE_BEGIN: &str = "// BEGIN mir2rs_checked_mode\n";
+const CHECKED_MODE_END: &str = "// END mir2rs_checked_mode\n";
+const ALWAYS_CHECKED_MODE: &str = "\
+// Checked mode (`[rs] checked = true`): all 64-bit proof assumptions abort via `extern \"C\"`.
+macro_rules! checked_mode {
+    (checked $($item:tt)*) => {
+        $($item)*
+    };
+    (if_checked $checked:block else $unchecked:block) => {
+        $checked
+    };
+    (if_release_unchecked $unchecked:block else $checked:block) => {
+        $checked
+    };
+    (if_debug_or_checked $checked:block) => {
+        $checked
+    };
+    (if_debug_or_opt_in_checked $checked:block) => {
+        $checked
+    };
+}
+";
+
+pub(crate) const CHECKED_HEADER: &str = "// Checked mode (`[rs] checked = true`): 64-bit proof assumptions (`rt::must`, `rt::unreachable`, `rt::Int`, float-to-int casts, `NonZero` checks) abort via `extern \"C\"` instead of using unchecked hints; raw-pointer offsets in `mir.rs` remain tested-only (Miri/ASan).\n";
+
 /// The names and the text of the files of support code that each translation has a copy of.
 pub fn runtime() -> [(&'static str, String); 2] {
     [
@@ -51,6 +76,29 @@ pub fn runtime() -> [(&'static str, String); 2] {
             include_str!("../../mir2rs-rt/src/simd.rs").to_string(),
         ),
     ]
+}
+
+/// Support files for either default mode (runtime-configurable via `--cfg mir2rs_checked`) or unconditional checked mode (`[rs] checked = true`).
+pub(crate) fn runtime_for(checked: bool) -> Result<[(&'static str, String); 2], String> {
+    let [(rt_name, rt_text), (simd_name, simd_text)] = runtime();
+    if !checked {
+        return Ok([(rt_name, rt_text), (simd_name, simd_text)]);
+    }
+    let Some((prefix, rest)) = rt_text.split_once(CHECKED_MODE_BEGIN) else {
+        return Err("mir2rs-rt/src/rt.rs is missing the checked_mode start marker".into());
+    };
+    let Some((_, suffix)) = rest.split_once(CHECKED_MODE_END) else {
+        return Err("mir2rs-rt/src/rt.rs is missing the checked_mode end marker".into());
+    };
+    if suffix.contains(CHECKED_MODE_BEGIN) || suffix.contains(CHECKED_MODE_END) {
+        return Err("mir2rs-rt/src/rt.rs has duplicate checked_mode markers".into());
+    }
+    let mut patched =
+        String::with_capacity(prefix.len() + ALWAYS_CHECKED_MODE.len() + suffix.len());
+    patched.push_str(prefix);
+    patched.push_str(ALWAYS_CHECKED_MODE);
+    patched.push_str(suffix);
+    Ok([(rt_name, patched), (simd_name, simd_text)])
 }
 
 /// The translation is written for rustc, and these lints are for what people write.
@@ -73,10 +121,11 @@ const MIR_LINTS: &str = "\
 /// Rattle's docs link to what isn't here.
 const DOC_LINTS: &str = "#![allow(rustdoc::all)]\n";
 
-fn module(items: &str) -> String {
+fn module(items: &str, checked: bool) -> String {
     let guard = include_str!("../../mir2rs-rt/src/guard.rs");
+    let mode = if checked { CHECKED_HEADER } else { "" };
     format!(
-        "// Written by mir2rs. Don't edit it.\n{MIR_LINTS}use crate::{{rt, simd}};\nuse simd::BUILD as SET;\n\
+        "// Written by mir2rs. Don't edit it.\n{mode}{MIR_LINTS}use crate::{{rt, simd}};\nuse simd::BUILD as SET;\n\
          #[cfg(not(any(target_pointer_width = \"32\", target_pointer_width = \"64\")))]\n\
          compile_error!(\"mir2rs requires 32-bit or 64-bit pointers\");\n\
          #[cfg(all(target_arch = \"x86\", not(target_feature = \"sse2\")))]\n\
@@ -110,7 +159,8 @@ pub fn translate_for_testing(program: &Program, entries: &[String]) -> Result<St
             modules: &rattle_lower::library::LibraryModules::Named(Vec::new()),
             entries,
             goal: Goal::Speed,
+            checked: false,
         },
     )?;
-    Ok(module(&output.mir))
+    Ok(module(&output.mir, false))
 }

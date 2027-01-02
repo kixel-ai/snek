@@ -551,6 +551,9 @@ pub struct Rs {
     /// Refuse generated boundary conversions that allocate hidden `Vec` or `String` storage.
     #[serde(default)]
     pub no_boundary_alloc: bool,
+    /// Check 64-bit proof assumptions (`rt::must`, `rt::unreachable`, `rt::Int`, float-to-int casts, and `NonZero` checks) and abort via `extern "C"` instead of relying on unchecked hints.
+    #[serde(default)]
+    pub checked: bool,
     /// Where it is tested, if not in the places that the root's file has.
     pub targets: Option<Targets>,
     /// Whether this crate's tests also run on 32-bit targets.

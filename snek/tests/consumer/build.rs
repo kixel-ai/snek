@@ -6,6 +6,7 @@ fn main() {
     check_wasm();
     for line in [
         "cargo::rustc-check-cfg=cfg(rattle_packaged)",
+        "cargo::rustc-check-cfg=cfg(mir2rs_checked)",
         "cargo::rustc-check-cfg=cfg(mir2rs_scalar)",
         "cargo::rustc-check-cfg=cfg(mir2rs_test_sets)",
         "cargo::rerun-if-env-changed=PATH",

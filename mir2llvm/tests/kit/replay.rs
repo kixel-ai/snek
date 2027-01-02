@@ -234,6 +234,7 @@ fn only_types(mir: &str) -> String {
             "pub use self::",
             "#[cold",
             "#[cfg(target_pointer_width",
+            "#[cfg(any(target_pointer_width = \"32\", mir2rs_checked))]",
         ];
         if !is_of_function.iter().any(|it| line.starts_with(it)) {
             if let Some(attribute) = inline.take() {

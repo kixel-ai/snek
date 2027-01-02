@@ -55,6 +55,7 @@ fn consumer_package(name: &str, rust: &str) -> tempfile::TempDir {
         package.path().join("build.rs"),
         r#"fn main() {
             println!("cargo::rustc-check-cfg=cfg(mir2rs_wasm_simd128_lshr_ok)");
+            println!("cargo::rustc-check-cfg=cfg(mir2rs_checked)");
             println!("cargo::rustc-check-cfg=cfg(mir2rs_scalar)");
             println!("cargo::rustc-check-cfg=cfg(mir2rs_test_sets)");
         }"#,
@@ -142,6 +143,96 @@ fn a_crate_for_rust_1_91_has_no_warnings() {
     lint("views", RUST, &[], "", false);
     // Clippy then asks for what only its own Rust has.
     lint("slab", "", &[], "", false);
+    // Checked mode via `--cfg mir2rs_checked` must also be warning-free at MSRV 1.91.
+    lint("wire_simd", RUST, &[], "--cfg mir2rs_checked", false);
+    lint("slab", RUST, &[], "--cfg mir2rs_checked", false);
+}
+
+/// `[rs] checked = true` must pass Clippy and MSRV checks without any `RUSTFLAGS`.
+#[test]
+fn a_checked_manifest_crate_has_no_warnings() {
+    let package = tempfile::tempdir().expect("a folder");
+    let source = package.path().join("src");
+    std::fs::create_dir(&source).expect("a folder");
+    let crate_dir = package.path().join("crate");
+    std::fs::create_dir(&crate_dir).expect("crate dir");
+    let mir = "\
+        fn c::add(_0: u64, _1: u64) -> u64 { let _2: u64 _2 = add.strict u64 _0, _1 return _2 }
+        fn c::f2i(_0: f64) -> i32 { let _1: i32 _1 = cast f64 -> i32 _0 return _1 }
+        fn c::vec_f2i(_0: t0) -> i32 {
+            term t0 = [f32; 4] term t1 = simd [f32; 4] term t2 = simd [i32; 4] term t3 = [i32; 4]
+            let _1: t1 let _2: t2 let _3: t3 let _4: i32
+            _1 = vector from_array _0
+            _2 = vector each_lane cast f32 -> i32 _1
+            _3 = vector to_array _2
+            _4 = extract _3.0.0
+            return _4
+        }";
+    let interface = "\
+public_fn c::add {
+parameter a \"u64\"
+parameter b \"u64\"
+result \"u64\"
+}
+public_fn c::f2i {
+parameter x \"f64\"
+result \"i32\"
+}
+public_fn c::vec_f2i {
+parameter a \"[f32; 4]\"
+result \"i32\"
+}
+";
+    std::fs::write(
+        crate_dir.join("snek.toml"),
+        "[rs]\nexports = [\"c::add\", \"c::f2i\", \"c::vec_f2i\"]\nchecked = true\n",
+    )
+    .expect("snek.toml");
+    let pkg = rattle_fixtures::package("c", interface, mir).expect("package");
+    let lib = rattle_lower::library::Library::for_testing(
+        &crate_dir,
+        rattle_ir::pkg::UnverifiedPackage::for_testing(pkg),
+        None,
+    )
+    .expect("library");
+    for (name, text) in mir2rs::files(&lib, mir2rs::Goal::Speed).expect("files") {
+        std::fs::write(source.join(name), text).expect("write");
+    }
+    let manifest = format!("[package]\nname = \"consumer\"\nedition = \"2024\"\n{RUST}");
+    std::fs::write(package.path().join("Cargo.toml"), manifest).expect("Cargo.toml");
+    std::fs::write(
+        package.path().join("build.rs"),
+        r#"fn main() {
+            println!("cargo::rustc-check-cfg=cfg(mir2rs_wasm_simd128_lshr_ok)");
+            println!("cargo::rustc-check-cfg=cfg(mir2rs_checked)");
+            println!("cargo::rustc-check-cfg=cfg(mir2rs_scalar)");
+            println!("cargo::rustc-check-cfg=cfg(mir2rs_test_sets)");
+        }"#,
+    )
+    .expect("build.rs");
+    let target_dir = package.path().join("target");
+    let output = Command::new("cargo")
+        .args([
+            "clippy",
+            "--offline",
+            "--lib",
+            "--",
+            "-D",
+            "warnings",
+            "-F",
+            "clippy::disallowed_methods",
+            "--force-warn",
+            "clippy::incompatible_msrv",
+        ])
+        .current_dir(package.path())
+        .env("CARGO_TARGET_DIR", &target_dir)
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("RUSTFLAGS")
+        .output()
+        .expect("it starts");
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "checked clippy: {errors}");
+    assert!(!errors.contains("current MSRV"), "checked msrv: {errors}");
 }
 
 /// A part of `simd.rs` is only for this.

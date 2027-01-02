@@ -2050,6 +2050,451 @@ fn a_nonzero_that_wraps_to_zero_aborts_on_32_bits() {
     }
 }
 
+/// On 64-bit release builds, both `[rs] checked = true` (with no `RUSTFLAGS`) and
+/// `--cfg mir2rs_checked` abort via `extern "C"` (never unwinding into MIR) on every
+/// proof-assumption violation: `rt::must`, `rt::unreachable`, `rt::Int` arithmetic,
+/// scalar/vector float-to-int casts, and `NonZero` stores, while passing valid inputs.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn checked_mode_aborts_every_proof_assumption_on_64_bit_release() {
+    let terms = r#"
+        term t0 = usize term t1 = impl "core::num::nonzero::impl-Integer-for-usize"
+        term t2 = core::num::nonzero::NonZero<t0, t1> term t3 = core::num::nonzero::InnerUsize
+        term t4 = [t2; 1]
+        term t5 = [f32; 4] term t6 = simd [f32; 4] term t7 = simd [i32; 4] term t8 = [i32; 4]
+        term t9 = u64 term t10 = impl "core::num::nonzero::impl-Integer-for-u64"
+        term t11 = core::num::nonzero::InnerU64 term t12 = core::num::nonzero::NonZero<t9, t10>
+        term t13 = [t12; 1]"#;
+    let mir = r#"
+        fn c::must_abs(_0: i32) -> i32 {
+            let _1: i32
+            _1 = abs.strict i32 _0
+            return _1
+        }
+        fn c::unreach(_0: bool) -> u32 {
+            cond _0 { unreachable }
+            return 42:u32
+        }
+        fn c::add_u64(_0: u64, _1: u64) -> u64 {
+            let _2: u64
+            _2 = add.strict u64 _0, _1
+            return _2
+        }
+        fn c::sub_u64(_0: u64, _1: u64) -> u64 {
+            let _2: u64
+            _2 = sub.strict u64 _0, _1
+            return _2
+        }
+        fn c::mul_u64(_0: u64, _1: u64) -> u64 {
+            let _2: u64
+            _2 = mul.strict u64 _0, _1
+            return _2
+        }
+        fn c::div_i64(_0: i64, _1: i64) -> i64 {
+            let _2: i64
+            _2 = div.strict i64 _0, _1
+            return _2
+        }
+        fn c::rem_i64(_0: i64, _1: i64) -> i64 {
+            let _2: i64
+            _2 = rem.strict i64 _0, _1
+            return _2
+        }
+        fn c::neg_i64(_0: i64) -> i64 {
+            let _1: i64
+            _1 = neg i64 _0
+            return _1
+        }
+        fn c::shl_u64(_0: u64, _1: u64) -> u64 {
+            let _2: u64
+            _2 = shl.strict u64 _0, _1
+            return _2
+        }
+        fn c::shr_u64(_0: u64, _1: u64) -> u64 {
+            let _2: u64
+            _2 = shr.strict u64 _0, _1
+            return _2
+        }
+        fn c::f2i_scalar(_0: f64) -> i32 {
+            let _1: i32
+            _1 = cast f64 -> i32 _0
+            return _1
+        }
+        fn c::f2i_vec(_0: t5) -> i32 { TERMS
+            let _1: t6 let _2: t7 let _3: t8 let _4: i32
+            _1 = vector from_array _0
+            _2 = vector each_lane cast f32 -> i32 _1
+            _3 = vector to_array _2
+            _4 = extract _3.0.0
+            return _4
+        }
+        fn c::nz_store(_0: usize, _1: non_null) -> unit { TERMS
+            let _2: usize let _3: t3 let _4: t2
+            _2 = mul.wrapping usize _0, _0
+            _3 = construct t3.0(_2)
+            _4 = construct t2.0(_3)
+            store *(_1: t4)[0:usize] = _4
+            return 0:unit
+        }
+        fn c::nz_u64_inner(_0: u64, _1: non_null) -> unit { TERMS
+            let _2: u64 let _3: t11 let _4: non_null
+            _2 = mul.wrapping u64 _0, _0
+            _3 = construct t11.0(_2)
+            _4 = address_of *(_1: t13)[0:usize].0.0
+            store *(_4: t11) = _3
+            return 0:unit
+        }
+        fn c::nz_u64_field(_0: u64, _1: non_null) -> unit { TERMS
+            let _2: u64 let _3: non_null
+            _2 = mul.wrapping u64 _0, _0
+            _3 = address_of *(_1: t13)[0:usize].0.0
+            store *(_3: t11).0.0 = _2
+            return 0:unit
+        }
+        type core::num::nonzero::NonZero<t0, t1> { term t2 = part t1.1 variant(t2) }
+        type core::num::nonzero::InnerUsize { variant(usize) valid 1 18446744073709551615 }
+        type core::num::nonzero::InnerU64 { variant(u64) valid 1 18446744073709551615 }
+        impl "core::num::nonzero::impl-Integer-for-usize" { trait core::num::nonzero::Integer
+            term t0 = usize term t1 = core::num::nonzero::InnerUsize part t0 part t1 }
+        impl "core::num::nonzero::impl-Integer-for-u64" { trait core::num::nonzero::Integer
+            term t0 = u64 term t1 = core::num::nonzero::InnerU64 part t0 part t1 }"#
+        .replace("TERMS", terms);
+    let nz = "\"core::num::nonzero::NonZero\"";
+    let interface = format!(
+        "public_fn c::must_abs {{\nparameter x \"i32\"\nresult \"i32\"\n}}\n\
+         public_fn c::unreach {{\nparameter hit \"bool\"\nresult \"u32\"\n}}\n\
+         public_fn c::add_u64 {{\nparameter a \"u64\"\nparameter b \"u64\"\nresult \"u64\"\n}}\n\
+         public_fn c::sub_u64 {{\nparameter a \"u64\"\nparameter b \"u64\"\nresult \"u64\"\n}}\n\
+         public_fn c::mul_u64 {{\nparameter a \"u64\"\nparameter b \"u64\"\nresult \"u64\"\n}}\n\
+         public_fn c::div_i64 {{\nparameter a \"i64\"\nparameter b \"i64\"\nresult \"i64\"\n}}\n\
+         public_fn c::rem_i64 {{\nparameter a \"i64\"\nparameter b \"i64\"\nresult \"i64\"\n}}\n\
+         public_fn c::neg_i64 {{\nparameter a \"i64\"\nresult \"i64\"\n}}\n\
+         public_fn c::shl_u64 {{\nparameter a \"u64\"\nparameter b \"u64\"\nresult \"u64\"\n}}\n\
+         public_fn c::shr_u64 {{\nparameter a \"u64\"\nparameter b \"u64\"\nresult \"u64\"\n}}\n\
+         public_fn c::f2i_scalar {{\nparameter x \"f64\"\nresult \"i32\"\n}}\n\
+         public_fn c::f2i_vec {{\nparameter a \"[f32; 4]\"\nresult \"i32\"\n}}\n\
+         public_fn c::nz_store {{\nparameter side \"usize\"\nparameter to \"&mut [NonZero<usize>; 1]\" {nz}\nresult \"()\"\n}}\n\
+         public_fn c::nz_u64_inner {{\nparameter side \"u64\"\nparameter to \"&mut [NonZero<u64>; 1]\" {nz}\nresult \"()\"\n}}\n\
+         public_fn c::nz_u64_field {{\nparameter side \"u64\"\nparameter to \"&mut [NonZero<u64>; 1]\" {nz}\nresult \"()\"\n}}\n"
+    );
+    let exports = [
+        "c::must_abs",
+        "c::unreach",
+        "c::add_u64",
+        "c::sub_u64",
+        "c::mul_u64",
+        "c::div_i64",
+        "c::rem_i64",
+        "c::neg_i64",
+        "c::shl_u64",
+        "c::shr_u64",
+        "c::f2i_scalar",
+        "c::f2i_vec",
+        "c::nz_store",
+        "c::nz_u64_inner",
+        "c::nz_u64_field",
+    ];
+    let main = r#"
+fn main() {
+    use std::hint::black_box;
+    let case = std::env::args().nth(1).unwrap();
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match case.as_str() {
+        "ok" => {
+            assert_eq!(must_abs(black_box(-7)), 7);
+            assert_eq!(unreach(black_box(false)), 42);
+            assert_eq!(add_u64(black_box(10), black_box(20)), 30);
+            assert_eq!(sub_u64(black_box(20), black_box(10)), 10);
+            assert_eq!(mul_u64(black_box(6), black_box(7)), 42);
+            assert_eq!(div_i64(black_box(-42), black_box(6)), -7);
+            assert_eq!(rem_i64(black_box(43), black_box(6)), 1);
+            assert_eq!(neg_i64(black_box(-9)), 9);
+            assert_eq!(shl_u64(black_box(1), black_box(63)), 1 << 63);
+            assert_eq!(shr_u64(black_box(1 << 63), black_box(63)), 1);
+            assert_eq!(f2i_scalar(black_box(-7.9)), -7);
+            assert_eq!(f2i_vec(black_box([-1.75, 2.5, 3.0, 4.0])), -1);
+            let mut slot = [core::num::NonZero::new(7).unwrap()];
+            nz_store(black_box(3), &mut slot);
+            assert_eq!(slot[0].get(), 9);
+            let mut slot64 = [core::num::NonZero::new(5u64).unwrap()];
+            nz_u64_inner(black_box(4), &mut slot64);
+            assert_eq!(slot64[0].get(), 16);
+            nz_u64_field(black_box(6), &mut slot64);
+            assert_eq!(slot64[0].get(), 36);
+            println!("all_ok");
+        }
+        "must" => { black_box(must_abs(black_box(i32::MIN))); }
+        "unreach" => { black_box(unreach(black_box(true))); }
+        "add" => { black_box(add_u64(black_box(u64::MAX), black_box(1))); }
+        "sub" => { black_box(sub_u64(black_box(0), black_box(1))); }
+        "mul" => { black_box(mul_u64(black_box(u64::MAX), black_box(2))); }
+        "div_zero" => { black_box(div_i64(black_box(7), black_box(0))); }
+        "div_min" => { black_box(div_i64(black_box(i64::MIN), black_box(-1))); }
+        "rem_zero" => { black_box(rem_i64(black_box(7), black_box(0))); }
+        "rem_min" => { black_box(rem_i64(black_box(i64::MIN), black_box(-1))); }
+        "neg" => { black_box(neg_i64(black_box(i64::MIN))); }
+        "shl" => { black_box(shl_u64(black_box(1), black_box(64))); }
+        "shr" => { black_box(shr_u64(black_box(1), black_box(64))); }
+        "f2i_nan" => { black_box(f2i_scalar(black_box(f64::NAN))); }
+        "f2i_high" => { black_box(f2i_scalar(black_box(2147483648.0))); }
+        "f2i_vec_nan" => { black_box(f2i_vec(black_box([0.0, 1.0, f32::NAN, 2.0]))); }
+        "f2i_vec_high" => { black_box(f2i_vec(black_box([0.0, 1.0, 2.0, 2147483648.0]))); }
+        "nz_store" => {
+            let mut slot = [core::num::NonZero::new(7).unwrap()];
+            nz_store(black_box(1usize << 32), &mut slot);
+            black_box(slot);
+        }
+        "nz_u64_inner" => {
+            let mut slot = [core::num::NonZero::new(7u64).unwrap()];
+            nz_u64_inner(black_box(1u64 << 32), &mut slot);
+            black_box(slot);
+        }
+        "nz_u64_field" => {
+            let mut slot = [core::num::NonZero::new(7u64).unwrap()];
+            nz_u64_field(black_box(1u64 << 32), &mut slot);
+            black_box(slot);
+        }
+        other => panic!("unknown case {other}"),
+    }));
+    if caught.is_err() {
+        println!("UNWOUND");
+    }
+}
+"#;
+
+    let violations = [
+        ("must", "checked MIR arithmetic or proof assumption failed"),
+        ("unreach", "reached an edge Rattle proved unreachable"),
+        ("add", "checked MIR arithmetic or proof assumption failed"),
+        ("sub", "checked MIR arithmetic or proof assumption failed"),
+        ("mul", "checked MIR arithmetic or proof assumption failed"),
+        (
+            "div_zero",
+            "checked MIR arithmetic or proof assumption failed",
+        ),
+        (
+            "div_min",
+            "checked MIR arithmetic or proof assumption failed",
+        ),
+        (
+            "rem_zero",
+            "checked MIR arithmetic or proof assumption failed",
+        ),
+        (
+            "rem_min",
+            "checked MIR arithmetic or proof assumption failed",
+        ),
+        ("neg", "checked MIR arithmetic or proof assumption failed"),
+        ("shl", "checked MIR arithmetic or proof assumption failed"),
+        ("shr", "checked MIR arithmetic or proof assumption failed"),
+        (
+            "f2i_nan",
+            "checked MIR arithmetic or proof assumption failed",
+        ),
+        (
+            "f2i_high",
+            "checked MIR arithmetic or proof assumption failed",
+        ),
+        (
+            "f2i_vec_nan",
+            "checked MIR arithmetic or proof assumption failed",
+        ),
+        (
+            "f2i_vec_high",
+            "checked MIR arithmetic or proof assumption failed",
+        ),
+        ("nz_store", "reached an edge Rattle proved unreachable"),
+        ("nz_u64_inner", "reached an edge Rattle proved unreachable"),
+        ("nz_u64_field", "reached an edge Rattle proved unreachable"),
+    ];
+
+    for (manifest_checked, cfg_flag) in [(true, false), (false, true)] {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path();
+        std::fs::write(
+            path.join("snek.toml"),
+            format!("[rs]\nexports = {exports:?}\nchecked = {manifest_checked}\n"),
+        )
+        .expect("snek.toml");
+        let package = rattle_fixtures::package("c", &interface, &mir).expect("a package");
+        let files = mir2rs::files(
+            &rattle_lower::library::Library::for_testing(
+                path,
+                rattle_ir::pkg::UnverifiedPackage::for_testing(package),
+                None,
+            )
+            .expect("a test library"),
+            mir2rs::Goal::Speed,
+        )
+        .expect("a translation");
+        for (name, text) in &files {
+            if matches!(*name, "lib.rs" | "api.rs" | "mir.rs") {
+                assert_eq!(
+                    text.contains("Checked mode (`[rs] checked = true`)"),
+                    manifest_checked,
+                    "{name} provenance header mismatch for checked={manifest_checked}"
+                );
+            }
+            let target = if *name == "lib.rs" { "main.rs" } else { *name };
+            let body = if *name == "lib.rs" {
+                format!("{text}\n{main}")
+            } else {
+                text.clone()
+            };
+            std::fs::write(path.join(target), body).expect("write file");
+        }
+        let mut rustc = Command::new("rustc");
+        rustc.args([
+            "--edition=2024",
+            "-Copt-level=3",
+            "-Cdebug-assertions=no",
+            "main.rs",
+            "-o",
+            "main",
+        ]);
+        if cfg_flag {
+            rustc.args(["--cfg", "mir2rs_checked"]);
+        }
+        succeeds(&mut rustc, path);
+
+        // Negative control: valid inputs succeed and return exact values.
+        let ok = succeeds(Command::new(path.join("main")).arg("ok"), path);
+        assert_eq!(
+            ok.trim(),
+            "all_ok",
+            "checked={manifest_checked} cfg={cfg_flag}"
+        );
+
+        // Every planted proof-assumption violation must abort (never unwind).
+        for (case, expected_msg) in violations {
+            let output = Command::new(path.join("main"))
+                .arg(case)
+                .current_dir(path)
+                .output()
+                .expect("run child");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                !output.status.success() && !stdout.contains("UNWOUND"),
+                "checked={manifest_checked} cfg={cfg_flag} {case} did not abort: status={:?} stdout={stdout:?} stderr={stderr:?}",
+                output.status
+            );
+            assert!(
+                stderr.contains(expected_msg),
+                "checked={manifest_checked} cfg={cfg_flag} {case}: expected {expected_msg:?} in {stderr:?}"
+            );
+            assert!(
+                !stderr.contains("only for 64-bit targets"),
+                "checked={manifest_checked} cfg={cfg_flag} {case}: misleading 64-bit message in {stderr:?}"
+            );
+        }
+    }
+}
+
+/// On 64-bit release builds with `--cfg mir2rs_checked`, all 14 `NonZero` store/transmute paths
+/// abort when wrapping multiplication produces zero (`(1 << 32) * (1 << 32) == 0`).
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn a_nonzero_that_wraps_to_zero_aborts_on_64_bit_checked() {
+    let folder = nonzero_fixture();
+    let path = folder.path();
+    let main = std::fs::read_to_string(path.join("main.rs")).unwrap();
+    let patched = main.replace("1 << 16", "1usize << 32");
+    assert_ne!(main, patched);
+    std::fs::write(path.join("main.rs"), patched).unwrap();
+    succeeds(
+        Command::new("rustc").args([
+            "--edition=2024",
+            "-Copt-level=3",
+            "-Cdebug-assertions=no",
+            "--cfg",
+            "mir2rs_checked",
+            "main.rs",
+            "-o",
+            "main",
+        ]),
+        path,
+    );
+    for export in NONZERO {
+        let output = Command::new(path.join("main"))
+            .arg(export)
+            .current_dir(path)
+            .output()
+            .expect("it starts");
+        let errors = String::from_utf8_lossy(&output.stderr);
+        let printed = String::from_utf8_lossy(&output.stdout);
+        assert!(!output.status.success(), "{export}: {printed}");
+        assert_eq!(printed, "fits\n", "{export}: {errors}");
+        assert!(
+            errors.contains("reached an edge Rattle proved unreachable")
+                && !errors.contains("only for 64-bit targets"),
+            "{export}: {errors}"
+        );
+    }
+}
+
+/// On 64-bit release builds, default (unchecked) codegen omits checked headers and
+/// compiles with zero checked-mode abort paths in the emitted assembly, while enabling
+/// checked mode (`--cfg mir2rs_checked`) emits those abort paths as a negative control.
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn default_64_bit_codegen_omits_checked_aborts_and_headers() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let path = folder.path();
+    let files = mir2rs::generate(
+        mir2rs::load(Path::new("../rattle/spike")).expect("spike MIR"),
+        mir2rs::Goal::Speed,
+        None,
+    )
+    .expect("translate spike");
+    for (name, text) in &files {
+        if matches!(*name, "lib.rs" | "api.rs" | "mir.rs") {
+            assert!(
+                !text.contains("Checked mode"),
+                "{name} must not carry a checked-mode header by default"
+            );
+        }
+        if *name == "rt.rs" {
+            assert!(
+                text.contains("#[cfg(any(not(target_pointer_width = \"64\"), mir2rs_checked))]"),
+                "default rt.rs must keep checked_mode cfg-gated"
+            );
+        }
+        std::fs::write(path.join(name), text).expect("write generated file");
+    }
+
+    let emit_asm = |out_name: &str, extra_args: &[&str]| {
+        let mut cmd = Command::new("rustc");
+        cmd.args([
+            "--crate-type=lib",
+            "--edition=2024",
+            "-Copt-level=3",
+            "-Cdebug-assertions=no",
+            "-Ccodegen-units=1",
+            "--emit=asm",
+            "lib.rs",
+            "-o",
+            out_name,
+        ])
+        .args(extra_args);
+        succeeds(&mut cmd, path);
+        std::fs::read_to_string(path.join(out_name)).expect("read asm")
+    };
+
+    let unchecked_asm = emit_asm("unchecked.s", &[]);
+    assert!(
+        !unchecked_asm.contains("checked MIR arithmetic or proof assumption failed")
+            && !unchecked_asm.contains("reached an edge Rattle proved unreachable"),
+        "default 64-bit release assembly unexpectedly contains checked-mode abort strings"
+    );
+
+    // Negative control: the same generated crate with `--cfg mir2rs_checked` must emit the abort path.
+    let checked_asm = emit_asm("checked.s", &["--cfg", "mir2rs_checked"]);
+    assert!(
+        checked_asm.contains("checked MIR arithmetic or proof assumption failed"),
+        "checked 64-bit release assembly missing checked-mode abort string"
+    );
+}
+
 #[test]
 fn a_folded_size_must_fit_the_targets_word_even_with_capped_lints() {
     let mir = "

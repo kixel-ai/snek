@@ -122,6 +122,7 @@ pub fn run(
         .then(|| scratch.folder.join("workspace"));
     let checkout = Checkout::open(&repo, &processes, debug)?;
     words.select_simd128(&mut chosen, checkout.workspace.has_translator())?;
+    words.select_checked(&mut chosen, checkout.workspace.has_translator());
     let packages = deciding::packages(&checkout, &words.crates)?;
     let programs = checkout.programs(&packages)?;
     if !words.allow_stale_mir {

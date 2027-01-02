@@ -546,3 +546,48 @@ fn a_shared_converter_keeps_the_exporting_modules_policy() {
         "b::take: parameter `it`: field `List.items`: `[rs] no-boundary-alloc`",
     );
 }
+
+#[test]
+fn library_requires_all_rs_members_to_agree_on_checked_mode() {
+    let repo = Repo::new();
+    let crates = format!("{BOTH}{EDGE}");
+    repo.uses("a");
+    repo.uses("b");
+    let default_files = mir2rs::files(&repo.library(&crates).unwrap(), Goal::Speed).unwrap();
+    for name in ["lib.rs", "api.rs", "mir.rs"] {
+        let text = &default_files.iter().find(|it| it.0 == name).unwrap().1;
+        assert!(
+            !text.contains("Checked mode (`[rs] checked = true`)"),
+            "{name}"
+        );
+    }
+
+    // Negative control: mixed `[rs] checked` still loads for non-Rust consumers (`snek js`,
+    // `snek ffi`, `snek-ffi` lock) that ignore `checked()`, while `mir2rs::files` refuses by name.
+    let path_b = repo.0.path().join("rattle/b/snek.toml");
+    let manifest_b = std::fs::read_to_string(&path_b).unwrap();
+    std::fs::write(&path_b, format!("{manifest_b}checked = true\n")).unwrap();
+    let mixed = repo.library(&crates).unwrap();
+    assert!(
+        mixed
+            .checked()
+            .unwrap_err()
+            .contains("`[rs] checked` is true for `b` and false for `a`")
+    );
+    repo.refuses(&crates, "`[rs] checked` is true for `b` and false for `a`");
+
+    // When every `[rs]` member opts in (helper `d` has no `[rs]`), checked mode succeeds.
+    let path_a = repo.0.path().join("rattle/a/snek.toml");
+    let manifest_a = std::fs::read_to_string(&path_a).unwrap();
+    std::fs::write(&path_a, format!("{manifest_a}checked = true\n")).unwrap();
+    let checked_files = mir2rs::files(&repo.library(&crates).unwrap(), Goal::Speed).unwrap();
+    for name in ["lib.rs", "api.rs", "mir.rs"] {
+        let text = &checked_files.iter().find(|it| it.0 == name).unwrap().1;
+        assert!(
+            text.contains("Checked mode (`[rs] checked = true`)"),
+            "{name}"
+        );
+    }
+    let rt = &checked_files.iter().find(|it| it.0 == "rt.rs").unwrap().1;
+    assert!(!rt.contains("not(mir2rs_checked)"), "{rt}");
+}

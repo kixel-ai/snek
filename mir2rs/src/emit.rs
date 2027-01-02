@@ -61,6 +61,7 @@ pub struct Emitter<'t, 'p> {
     clones: BTreeSet<Item>,
     definitions: Vec<Written>,
     goal: Goal,
+    checked: bool,
 }
 
 /// What rustc optimizes the translation for.
@@ -81,6 +82,7 @@ pub struct Request<'t> {
     /// What only unsafe Rust can.
     pub entries: &'t [String],
     pub goal: Goal,
+    pub checked: bool,
 }
 
 /// The safe functions, and the module `mir` that they call.
@@ -131,6 +133,7 @@ pub fn emit(unit: &ValidatedUnit, request: &Request) -> Result<Output> {
         clones: BTreeSet::new(),
         definitions: Vec::new(),
         goal: request.goal,
+        checked: request.checked,
     };
     emitter.library()?;
     for path in request.entries {
@@ -922,9 +925,13 @@ impl Emitter<'_, '_> {
         } else {
             return Ok(value);
         };
-        Ok(format!(
-            "{{ let it = {value}; #[cfg(target_pointer_width = \"32\")] {{ {check} }} it }}"
-        ))
+        Ok(if self.checked {
+            format!("{{ let it = {value}; {check} it }}")
+        } else {
+            format!(
+                "{{ let it = {value}; #[cfg(any(target_pointer_width = \"32\", mir2rs_checked))] {{ {check} }} it }}"
+            )
+        })
     }
 
     /// One helper per type, even for deeply nested products with repeated fields.
@@ -990,8 +997,15 @@ impl Emitter<'_, '_> {
         } else {
             let name = self.numbered(format!("check_non_zero_{}", id.index()));
             let ty = self.ty(id)?;
+            let text = if self.checked {
+                format!("unsafe fn {name}(it: &{ty}) {{ {body} }}\n")
+            } else {
+                format!(
+                    "#[cfg(any(target_pointer_width = \"32\", mir2rs_checked))]\nunsafe fn {name}(it: &{ty}) {{ {body} }}\n"
+                )
+            };
             self.definitions.push(Written {
-                text: format!("#[cfg(target_pointer_width = \"32\")]\nunsafe fn {name}(it: &{ty}) {{ {body} }}\n"),
+                text,
                 ..Written::default()
             });
             Some(name)

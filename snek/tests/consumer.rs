@@ -337,6 +337,15 @@ impl Consumer {
                 .env("RUSTFLAGS", "--cfg mir2rs_scalar"),
             true,
         );
+        let checked_out = self.run(
+            Command::new("cargo")
+                .args(["test", "--offline", "--release"])
+                .env_remove("CARGO_ENCODED_RUSTFLAGS")
+                .env("SNEK_ALLOW_MATERIALIZED", "1")
+                .env("RUSTFLAGS", "--cfg mir2rs_checked -D warnings"),
+            true,
+        );
+        assert!(checked_out.contains("test answers ... ok"), "{checked_out}");
         self.run(
             Command::new("cargo")
                 .args(["doc", "--offline", "--no-deps"])

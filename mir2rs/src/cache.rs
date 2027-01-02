@@ -193,6 +193,18 @@ mod test {
         );
         assert_ne!(
             base,
+            key(
+                &mir,
+                &tr,
+                "[rs]\nchecked = true\n",
+                "none ",
+                Goal::Speed,
+                None
+            )
+            .unwrap()
+        );
+        assert_ne!(
+            base,
             key(&mir, &tr, "[rs]", "none m", Goal::Speed, None).unwrap()
         );
         assert_ne!(

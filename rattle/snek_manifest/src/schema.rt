@@ -260,6 +260,7 @@ record! {
         avx2_roots: Vec<String> => "avx2-roots" = Vec::new(),
         zeroed: Vec<String> => "zeroed" = Vec::new(),
         no_boundary_alloc: bool => "no-boundary-alloc" = false,
+        checked: bool => "checked" = false,
         targets: Option<Targets> => "targets" = None,
         test_32bit: bool => "test-32bit" = false,
         wrappers: BTreeMap<String, Vec<Runner>> => "wrappers" = BTreeMap::new(),

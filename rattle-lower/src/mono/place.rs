@@ -105,7 +105,7 @@ impl LoweredUnit<'_> {
             return Ok(false);
         };
         Ok(
-            matches!(fields.as_slice(), [field] if matches!(types.get(*field), Type::Usize | Type::Isize)),
+            matches!(fields.as_slice(), [field] if matches!(types.get(*field), Type::Usize | Type::Isize | Type::Int(_))),
         )
     }
 }

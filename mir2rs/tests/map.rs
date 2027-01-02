@@ -109,6 +109,41 @@ fn a_line_is_from_the_statement_that_it_was_made_of() {
 }
 
 #[test]
+fn checked_header_keeps_mir_map_line_numbers_aligned() {
+    let folder = tempfile::tempdir().expect("a folder");
+    std::fs::write(
+        folder.path().join("snek.toml"),
+        "[rs]\nexports = [\"c::entry\"]\nchecked = true\n",
+    )
+    .expect("snek.toml");
+    let interface = "public_fn c::entry {\nparameter it \"u32\"\nresult \"u32\"\n}\n";
+    let package = rattle_fixtures::package("c", interface, MIR).expect("a package");
+    let files = mir2rs::files(
+        &rattle_lower::library::Library::for_testing(
+            folder.path(),
+            rattle_ir::pkg::UnverifiedPackage::for_testing(package),
+            None,
+        )
+        .expect("valid test library"),
+        mir2rs::Goal::Speed,
+    )
+    .expect("a checked translation");
+    let text = |name: &str| {
+        files
+            .iter()
+            .find(|it| it.0 == name)
+            .unwrap_or_else(|| panic!("no {name}"))
+            .1
+            .clone()
+    };
+    let rust = text("mir.rs");
+    let map = Map::parse(&text(mir2rs::MAP)).expect("mir.map");
+    assert!(rust.contains("Checked mode (`[rs] checked = true`)"));
+    assert_eq!(at(&rust, &map, "< 7"), vec![("c::generic", Some(0))]);
+    assert_eq!(at(&rust, &map, "_entry("), [("c::entry", None)], "{rust}");
+}
+
+#[test]
 fn compact_bodies_keep_effects_and_original_statement_numbers() {
     let (rust, map) = translated();
     for line in rust

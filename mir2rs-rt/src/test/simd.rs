@@ -829,7 +829,11 @@ fn registers_are_used_where_the_target_has_them() {
         simd::bitmask(set, a, |_| note(1, 1) == 1);
         assert_eq!(looped.get(), !has_some);
 
-        let checked = cfg!(any(debug_assertions, not(target_pointer_width = "64")));
+        let checked = cfg!(any(
+            debug_assertions,
+            not(target_pointer_width = "64"),
+            mir2rs_checked
+        ));
         looped.set(false);
         let a = black_box([-1.75, -0.0, 0.75, 2147483520.0f32]);
         let found = simd::float_to_int(set, a, |x| {

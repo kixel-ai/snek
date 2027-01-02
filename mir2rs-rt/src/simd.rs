@@ -1656,18 +1656,19 @@ pub fn bits<S: Set, T: Lane, U: Lane, const N: usize>(
     }
 }
 
-/// The integer part must fit. Only optimized 64-bit builds can rely on the proof and skip the lane checks.
+/// The integer part must fit. Only optimized unchecked 64-bit builds can rely on the proof and skip the lane checks.
 #[inline(always)]
 pub fn float_to_int<S: Set, T: Lane, U: Lane, const N: usize>(
     set: S,
     a: [T; N],
     in_lane: impl Fn(T) -> U,
 ) -> [U; N] {
-    if cfg!(all(target_pointer_width = "64", not(debug_assertions))) {
+    crate::rt::checked_mode!(if_release_unchecked {
         cast(set, a, in_lane)
     } else {
+        let _ = set;
         core::array::from_fn(|i| in_lane(a[i]))
-    }
+    })
 }
 
 /// Truncates or extends integers, rounds to floats, and saturates from floats.
