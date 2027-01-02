@@ -915,6 +915,105 @@ fn emitted_lock_spellings_match_generated_kotlin_and_python_source() {
     );
 }
 
+#[test]
+fn emitted_spellings_cover_exported_external_crate_types() {
+    let mut method = function(
+        &["app", "String", "from"],
+        &[Type::Int(Int::U32), Type::Int(Int::U32)],
+        Type::Unit,
+    );
+    method.receiver = Some(Receiver::Ref);
+    method.params[0].name = "work".into();
+    method.params[1].name = "from".into();
+    let sample = Api {
+        crates: vec!["app".into()],
+        objects: vec![Object {
+            path: vec!["app".into(), "String".into()],
+            docs: String::new(),
+            form: Form::Hidden,
+            sync: true,
+            lifetimes: 0,
+            methods: vec![method],
+        }],
+        records: vec![Record {
+            path: vec!["app".into(), "None".into()],
+            docs: String::new(),
+            fields: Vec::new(),
+            tuple: false,
+            methods: Vec::new(),
+            opaque: Some(Opaque { size: 8, align: 8 }),
+        }],
+        ..Api::default()
+    };
+    let mut sources = crate::collect::Sources::default();
+    sources.types.insert(
+        vec!["app".into(), "String".into()],
+        "external_dep::inner::String".into(),
+    );
+    sources.types.insert(
+        vec!["app".into(), "None".into()],
+        "external_dep::inner::None".into(),
+    );
+    sources.functions.insert(
+        vec!["app".into(), "String".into(), "from".into()],
+        "external_dep::inner::String::from".into(),
+    );
+    let library = Library {
+        name: "app".into(),
+        api: sample.clone(),
+        sources,
+    };
+    let kt_files = crate::kotlin::files(&library).unwrap();
+    let kt = kt_files
+        .iter()
+        .find_map(|(path, text)| (path == "kotlin/Bindings.kt").then_some(text.as_str()))
+        .unwrap();
+    let py_files = crate::python::files(&library).unwrap();
+    let py = py_files
+        .iter()
+        .find_map(|(path, text)| (path == "app/__init__.pyi").then_some(text.as_str()))
+        .unwrap();
+
+    let mut lock = Lock::new(&library.api, &library.name);
+    let base = items(&lock.api, None, None).unwrap();
+    for language in [Language::Python, Language::Kotlin] {
+        let own = items(&library.api.without_docs(), None, Some(language)).unwrap();
+        lock.callers.insert(language, as_c(&base, &own));
+    }
+    let lock = Lock::read(&lock.text().unwrap()).unwrap();
+    let Surface::AsC { has: kt_has, .. } = &lock.callers[&Language::Kotlin] else {
+        panic!("expected AsC");
+    };
+    assert_eq!(kt_has["app::String"]["emitted_name"], json!("SnekString"));
+    assert_eq!(
+        kt_has["app::String::from()"]["params"][0][0],
+        json!("work_")
+    );
+    assert!(kt.contains("class SnekString "), "{kt}");
+    assert!(kt.contains("`work_`: Long"), "{kt}");
+
+    let Surface::AsC { has: py_has, .. } = &lock.callers[&Language::Python] else {
+        panic!("expected AsC");
+    };
+    assert_eq!(
+        py_has["app::None"],
+        json!({"hidden": true, "emitted_name": "None_"})
+    );
+    assert_eq!(
+        py_has["app::String::from()"]["emitted_name"],
+        json!("from_")
+    );
+    assert_eq!(
+        py_has["app::String::from()"]["params"][1][0],
+        json!("from_")
+    );
+    assert!(py.contains("class None_:"), "{py}");
+    assert!(
+        py.contains("def from_(self, work: _builtins.int, from_: _builtins.int)"),
+        "{py}"
+    );
+}
+
 /// `waits` has no C form, which the file says without the folder of this checkout.
 #[test]
 fn a_refusal_is_the_same_in_each_checkout() {
