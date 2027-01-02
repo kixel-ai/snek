@@ -2275,7 +2275,7 @@ fn the_ways_of_a_dyn_share_no_register() {
         };
         let text = kit::translate(include_str!("small.mir"), &request, options).expect("a `dyn`");
         let dispatches: Vec<&str> = text
-            .split("\n; a `dyn` of ")
+            .split("\n; dyn ")
             .skip(1)
             .filter_map(|it| it.split("\n}\n").next())
             .collect();

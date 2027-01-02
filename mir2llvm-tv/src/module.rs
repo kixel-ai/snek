@@ -544,7 +544,12 @@ impl<'p> Module<'p> {
                     names.join(", ")
                 );
                 for index in indices {
-                    reports[index].outcome = Outcome::Failed(why.clone(), None);
+                    reports[index].outcome = match &reports[index].outcome {
+                        Outcome::Failed(existing, place) | Outcome::Refused(existing, place) => {
+                            Outcome::Failed(format!("{existing}; {why}"), place.clone())
+                        }
+                        Outcome::Checked | Outcome::Unreached => Outcome::Failed(why.clone(), None),
+                    };
                 }
             }
         }
