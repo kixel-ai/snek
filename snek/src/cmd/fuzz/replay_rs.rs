@@ -98,6 +98,7 @@ fn check_rss(limit_bytes: u64) {
 
 const STATUS_RUNNING: u64 = 1;
 const STATUS_DONE: u64 = 2;
+const STATUS_REJECTED: u64 = 3;
 
 fn record_status(status: &File, state: u64, value: u64) {
     let mut bytes = [0_u8; 16];
@@ -189,7 +190,7 @@ fn main() {
             }
         };
         let seed_path = Path::new(seed_str);
-        record_status(&status_file, STATUS_RUNNING, executed);
+        record_status(&status_file, STATUS_REJECTED, executed);
         let meta = match fs::symlink_metadata(seed_path) {
             Ok(m) => m,
             Err(err) => {
@@ -231,6 +232,7 @@ fn main() {
             start: bytes.as_ptr(),
             len: bytes.len(),
         };
+        record_status(&status_file, STATUS_RUNNING, executed);
         #[cfg(unix)]
         unsafe {
             alarm(timeout_secs);
@@ -259,6 +261,7 @@ pub(super) struct RsReplayOutcome {
     pub(super) exit_code: i32,
     pub(super) seeds_executed: u64,
     pub(super) failing_seed: Option<PathBuf>,
+    pub(super) target_crashed: bool,
     pub(super) stderr: String,
 }
 
@@ -341,19 +344,29 @@ pub(super) fn run_rs_replay(
     let status = read_replay_status(&status_file);
     let expected = seeds.len() as u64;
     let passed = ran.success && status == ReplayStatus::Done(expected);
-    let failing_seed = if passed {
-        None
+    let (failing_seed, target_crashed) = if passed {
+        (None, false)
     } else {
         match status {
-            ReplayStatus::Running(idx) => usize::try_from(idx)
-                .ok()
-                .and_then(|i| seeds.get(i).cloned()),
-            ReplayStatus::NotStarted | ReplayStatus::Done(_) => None,
+            ReplayStatus::Running(idx) => (
+                usize::try_from(idx)
+                    .ok()
+                    .and_then(|i| seeds.get(i).cloned()),
+                true,
+            ),
+            ReplayStatus::Rejected(idx) => (
+                usize::try_from(idx)
+                    .ok()
+                    .and_then(|i| seeds.get(i).cloned()),
+                false,
+            ),
+            ReplayStatus::NotStarted | ReplayStatus::Done(_) => (None, false),
         }
     };
     let seeds_executed = match status {
         ReplayStatus::Done(n) => n.min(expected),
         ReplayStatus::Running(idx) => idx.saturating_add(1).min(expected),
+        ReplayStatus::Rejected(idx) => idx.min(expected),
         ReplayStatus::NotStarted => 0,
     };
     Ok(RsReplayOutcome {
@@ -361,6 +374,7 @@ pub(super) fn run_rs_replay(
         exit_code: ran.exit_code,
         seeds_executed,
         failing_seed,
+        target_crashed,
         stderr: ran.stderr,
     })
 }

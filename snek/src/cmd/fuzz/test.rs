@@ -175,6 +175,12 @@ fn parses_libfuzzer_run_counts_and_replay_status() {
     done[8..].copy_from_slice(&7_u64.to_le_bytes());
     fs::write(&status_file, done).unwrap();
     assert_eq!(read_replay_status(&status_file), ReplayStatus::Done(7));
+
+    let mut rejected = [0_u8; 16];
+    rejected[..8].copy_from_slice(&3_u64.to_le_bytes());
+    rejected[8..].copy_from_slice(&2_u64.to_le_bytes());
+    fs::write(&status_file, rejected).unwrap();
+    assert_eq!(read_replay_status(&status_file), ReplayStatus::Rejected(2));
 }
 
 #[test]

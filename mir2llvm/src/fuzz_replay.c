@@ -115,6 +115,7 @@ static bool parse_u64(const char *text, uint64_t *out) {
 
 static const uint64_t STATUS_RUNNING = 1;
 static const uint64_t STATUS_DONE = 2;
+static const uint64_t STATUS_REJECTED = 3;
 
 static void record_status(int status_fd, uint64_t state, uint64_t value) {
   if (status_fd < 0) return;
@@ -254,7 +255,7 @@ int main(int argc, char **argv) {
     pos = (size_t)(nul - manifest) + 1;
     if (*seed_path == '\0') continue;
 
-    record_status(status_fd, STATUS_RUNNING, executed);
+    record_status(status_fd, STATUS_REJECTED, executed);
     size_t seed_len = 0;
     uint8_t *seed_bytes = read_all_file(seed_path, max_len, &seed_len);
     if (seed_bytes == NULL) {
@@ -265,6 +266,7 @@ int main(int argc, char **argv) {
       return 1;
     }
 
+    record_status(status_fd, STATUS_RUNNING, executed);
     alarm((unsigned int)timeout_secs);
     mir2llvm_fuzz_entry(seed_bytes, seed_len);
     alarm(0);

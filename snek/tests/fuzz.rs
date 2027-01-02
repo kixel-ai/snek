@@ -666,13 +666,16 @@ fn resource_bounds_and_invalid_inputs_fail_closed() {
     ]);
     assert_eq!(code, 0, "control seed failed:\n{ok_res}\n{stderr}");
 
-    // 2. Oversized seed (> --max-len) is rejected in replay.
+    // 2. Oversized seed (> --max-len) is rejected in replay without publishing a crash artifact.
     let big_seed = repo.write("big_seed.bin", b"0123456789");
+    let big_artifacts = repo.at().join("big_artifacts");
     let (code, big_res, stderr) = repo.fuzz_json(&[
         "sample",
         "parse_safe",
         "--replay",
         big_seed.to_str().unwrap(),
+        "--artifacts",
+        big_artifacts.to_str().unwrap(),
         "--max-len",
         "4",
         "--rss-limit-mb",
@@ -681,6 +684,32 @@ fn resource_bounds_and_invalid_inputs_fail_closed() {
     assert_eq!(
         code, 1,
         "expected oversized seed rejection:\n{big_res}\n{stderr}"
+    );
+    assert_eq!(
+        big_res["artifacts"].as_array().unwrap().len(),
+        0,
+        "rejected oversized seed must not be copied into --artifacts: {big_res}"
+    );
+    assert_eq!(big_res["seeds_executed"].as_u64(), Some(0));
+
+    // 2b. `--artifacts` pointing to an existing regular file fails closed upfront.
+    let bad_artifacts_file = repo.write("not_a_dir.txt", b"occupied");
+    let bad_artifacts = repo.fuzz_raw(
+        &[
+            "sample",
+            "parse_safe",
+            "--runs",
+            "10",
+            "--seed",
+            "1",
+            "--artifacts",
+            bad_artifacts_file.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert!(
+        !bad_artifacts.status.success(),
+        "expected refusal when --artifacts points to an existing file"
     );
 
     // 3. Wrong target signature fails closed.
