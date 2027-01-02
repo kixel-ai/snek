@@ -19,7 +19,7 @@ use rattle_lower::export::{self, ExportSchema};
 use rattle_lower::lines::{Lines, Written};
 use rattle_lower::mono::effects::Wide;
 use rattle_lower::mono::{
-    self, ConstantTarget, DispatchArm, DispatchId, FuncKind, HeapOp, Item, MonoDispatch,
+    self, ConstantTarget, Dispatch, DispatchArm, DispatchId, FuncKind, HeapOp, Item, MonoDispatch,
     MonoFuncId, MonoSignature, Purpose, RuntimeHook, StaticId, ThreadLocalId, TypeTable, VTableId,
     ValidatedUnit,
 };
@@ -561,8 +561,9 @@ impl<'t> Emitter<'t> {
             }
             FuncKind::Body => body::text(self, code, own, written, parameters, result)?,
         };
+        let key = format!("{path}{}", self.types.canonical_names(&own.arguments));
         Ok(Definition {
-            before: format!("\n; {path}\ndefine "),
+            before: format!("\n; {key}\ndefine "),
             after: self.defined(&head, code),
         })
     }
@@ -777,10 +778,12 @@ impl<'t> Emitter<'t> {
 
     /// The table with this number, which nothing but its address and its first word tells from another.
     pub fn table_text(&self, id: VTableId, linkage: &str) -> Result<String> {
-        let (number, layout) = (id.index(), self.layout(self.unit.program[id].ty)?);
+        let own = &self.unit.program[id];
+        let (number, layout) = (id.index(), self.layout(own.ty)?);
         let word = word(self.options.target().width()).text();
+        let key = format!("table {}", self.types.canonical_name(own.witness));
         Ok(format!(
-            "{} = {linkage} constant {{ i32, {word}, {word} }} {{ i32 {number}, {word} {}, {word} {} }}\n",
+            "; {key}\n{} = {linkage} constant {{ i32, {word}, {word} }} {{ i32 {number}, {word} {}, {word} {} }}\n",
             self.table_name(id),
             layout.size,
             layout.align
@@ -807,6 +810,37 @@ impl<'t> Emitter<'t> {
             Purpose::Call(it) => (&it.parameters, it.result),
             Purpose::Pointer(_) => (&[], self.types.known.pointer),
             Purpose::Constant(_, ty) => (&[], *ty),
+        }
+    }
+
+    fn dispatch_key(&self, dispatch: &Dispatch) -> String {
+        let part = dispatch.part.map_or_else(String::new, |p| format!(".{p}"));
+        let name = &dispatch.trait_name;
+        match &dispatch.purpose {
+            Purpose::Call(method) => {
+                let more = self.types.canonical_names(&method.more);
+                let params: Vec<String> = method
+                    .parameters
+                    .iter()
+                    .map(|&id| self.types.canonical_name(id))
+                    .collect();
+                let result = self.types.canonical_name(method.result);
+                format!(
+                    "dyn {name}{part}::call#{}{more}({}) -> {result}",
+                    method.index,
+                    params.join(", ")
+                )
+            }
+            Purpose::Pointer(method) => {
+                let more = self.types.canonical_names(&method.more);
+                format!("dyn {name}{part}::ptr#{}{more}", method.index)
+            }
+            Purpose::Constant(index, ty) => {
+                format!(
+                    "dyn {name}{part}::const#{index}: {}",
+                    self.types.canonical_name(*ty)
+                )
+            }
         }
     }
 
@@ -872,8 +906,9 @@ impl<'t> Emitter<'t> {
             signature.result,
             names.join(", ")
         );
+        let key = self.dispatch_key(dispatch);
         Ok(Definition {
-            before: format!("\n; a `dyn` of {}\ndefine ", dispatch.trait_name),
+            before: format!("\n; {key}\ndefine "),
             after: self.defined(&head, code),
         })
     }
@@ -937,20 +972,25 @@ impl<'t> Emitter<'t> {
         self.initial(initial, &own.environment, 0, &mut image)?;
         let text = image.text(self.options.target().width().bytes());
         Ok(Definition {
-            before: format!("{} = ", self.static_name(id)),
+            before: format!("; static {}\n{} = ", own.path, self.static_name(id)),
             after: format!(" global {text}, align {}\n", layout.align),
         })
     }
 
     fn thread_local_text(&mut self, id: ThreadLocalId) -> Result<Definition> {
-        let layout = self.layout(self.unit.program[id].ty.clone()?)?;
+        let own = &self.unit.program[id];
+        let layout = self.layout(own.ty.clone()?)?;
         // WebAssembly has one thread here, so its own are the module's.
         let how = match self.options.target().is_wasm() {
             true => "",
             false => "thread_local ",
         };
         Ok(Definition {
-            before: format!("{} = ", self.thread_local_name(id)),
+            before: format!(
+                "; thread_local {}\n{} = ",
+                own.path,
+                self.thread_local_name(id)
+            ),
             after: format!(
                 " {how}global [{} x i8] zeroinitializer, align {}\n",
                 layout.size, layout.align

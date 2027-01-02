@@ -172,13 +172,13 @@ pub fn pick(environment: &Environment, indices: &[usize]) -> Result<Vec<Id>> {
     indices.iter().map(|&it| lookup(environment, it)).collect()
 }
 
-/// Adds the name of a type, whose parts are among these.
-pub fn write_name(types: &[Type], ty: &Type, text: &mut String) {
+/// Adds the name of a type, whose parts are among these. Returns `true` if truncated at `MAX_NAME`.
+fn write_name_bounded(types: &[Type], ty: &Type, text: &mut String) -> bool {
     if text.len() > MAX_NAME {
         if !text.ends_with("..") {
             *text += "..";
         }
-        return;
+        return true;
     }
     let part = |it: &Id| &types[it.0];
     match ty {
@@ -195,43 +195,136 @@ pub fn write_name(types: &[Type], ty: &Type, text: &mut String) {
         Type::MaybeNan(Format::F64) => *text += "maybe_nan_f64",
         Type::Array(element, len) => {
             *text += "[";
-            write_name(types, part(element), text);
+            let truncated = write_name_bounded(types, part(element), text);
             *text += &format!("; {len}]");
+            return truncated;
         }
         Type::Simd(lane, count) => {
             *text += "simd [";
-            write_name(types, part(lane), text);
+            let truncated = write_name_bounded(types, part(lane), text);
             *text += &format!("; {count}]");
+            return truncated;
         }
         Type::MaybeUninit(inner) => {
             *text += "maybe_uninit ";
-            write_name(types, part(inner), text);
+            return write_name_bounded(types, part(inner), text);
         }
         Type::Named(name, arguments) => {
             *text += name;
-            write_names(types, arguments, text);
+            return write_names_bounded(types, arguments, text);
         }
         Type::Const(number) => *text += &number.to_string(),
         Type::Witness(name, arguments) => {
             *text += "impl ";
             *text += name;
-            write_names(types, arguments, text);
+            return write_names_bounded(types, arguments, text);
         }
     }
+    false
 }
 
-pub fn write_names(types: &[Type], arguments: &[Id], text: &mut String) {
+fn write_names_bounded(types: &[Type], arguments: &[Id], text: &mut String) -> bool {
+    let mut truncated = false;
     for (index, &it) in arguments.iter().enumerate() {
         *text += if index == 0 { "<" } else { ", " };
-        write_name(types, &types[it.0], text);
+        truncated |= write_name_bounded(types, &types[it.0], text);
         // All of the others would end here too.
-        if text.len() > MAX_NAME {
+        if text.len() > MAX_NAME && index + 1 < arguments.len() {
+            if !text.ends_with("..") {
+                *text += "..";
+            }
+            truncated = true;
             break;
         }
     }
     if !arguments.is_empty() {
         *text += ">";
     }
+    truncated
+}
+
+/// Adds the name of a type, whose parts are among these.
+pub fn write_name(types: &[Type], ty: &Type, text: &mut String) {
+    let _ = write_name_bounded(types, ty, text);
+}
+
+pub fn write_names(types: &[Type], arguments: &[Id], text: &mut String) {
+    let _ = write_names_bounded(types, arguments, text);
+}
+
+/// Structural hash of a type DAG, independent of [`Id`] numbering and bounded to `O(types.len())`.
+fn type_hash(types: &[Type], id: Id, memo: &mut HashMap<Id, String>) -> String {
+    if let Some(existing) = memo.get(&id) {
+        return existing.clone();
+    }
+    let parts: Vec<String> = match &types[id.0] {
+        Type::Unit => vec!["unit".into()],
+        Type::Bool => vec!["bool".into()],
+        Type::Usize => vec!["usize".into()],
+        Type::Isize => vec!["isize".into()],
+        Type::RawPointer => vec!["raw_pointer".into()],
+        Type::NonNull => vec!["non_null".into()],
+        Type::Int(int) => vec!["int".into(), int.rust().into()],
+        Type::Float(Format::F32) => vec!["float".into(), "f32".into()],
+        Type::Float(Format::F64) => vec!["float".into(), "f64".into()],
+        Type::MaybeNan(Format::F32) => vec!["maybe_nan".into(), "f32".into()],
+        Type::MaybeNan(Format::F64) => vec!["maybe_nan".into(), "f64".into()],
+        Type::Array(element, len) => vec![
+            "array".into(),
+            type_hash(types, *element, memo),
+            len.to_string(),
+        ],
+        Type::Simd(lane, count) => vec![
+            "simd".into(),
+            type_hash(types, *lane, memo),
+            count.to_string(),
+        ],
+        Type::MaybeUninit(inner) => vec!["maybe_uninit".into(), type_hash(types, *inner, memo)],
+        Type::Named(name, arguments) => {
+            let mut parts = vec!["named".into(), name.clone()];
+            parts.extend(arguments.iter().map(|&arg| type_hash(types, arg, memo)));
+            parts
+        }
+        Type::Const(number) => vec!["const".into(), number.to_string()],
+        Type::Witness(name, arguments) => {
+            let mut parts = vec!["witness".into(), name.clone()];
+            parts.extend(arguments.iter().map(|&arg| type_hash(types, arg, memo)));
+            parts
+        }
+    };
+    let digest = crate::proof::hash_of_parts(&parts);
+    memo.insert(id, digest.clone());
+    digest
+}
+
+/// Deterministic, monomorphization-unique key for a single type or witness.
+/// Appends a structural SHA-256 digest when the human-readable form truncates at `MAX_NAME`.
+pub fn canonical_name(types: &[Type], id: Id) -> String {
+    let mut text = String::new();
+    if write_name_bounded(types, &types[id.0], &mut text) {
+        let mut memo = HashMap::new();
+        let digest = type_hash(types, id, &mut memo);
+        text.push('#');
+        text.push_str(&digest);
+    }
+    text
+}
+
+/// Deterministic, monomorphization-unique key for a generic argument list.
+/// Appends a structural SHA-256 digest when the human-readable form truncates at `MAX_NAME`.
+pub fn canonical_names(types: &[Type], arguments: &[Id]) -> String {
+    let mut text = String::new();
+    if write_names_bounded(types, arguments, &mut text) {
+        let mut memo = HashMap::new();
+        let parts: Vec<String> = arguments
+            .iter()
+            .map(|&arg| type_hash(types, arg, &mut memo))
+            .collect();
+        let digest = crate::proof::hash_of_parts(&parts);
+        text.push('#');
+        text.push_str(&digest);
+    }
+    text
 }
 
 impl<'p> Types<'p> {
@@ -307,6 +400,14 @@ impl<'p> Types<'p> {
         let mut text = String::new();
         write_names(&self.types, arguments, &mut text);
         text
+    }
+
+    pub fn canonical_name(&self, id: Id) -> String {
+        canonical_name(&self.types, id)
+    }
+
+    pub fn canonical_names(&self, arguments: &[Id]) -> String {
+        canonical_names(&self.types, arguments)
     }
 
     /// The same for each two that Rattle takes for one, as it does `usize` and `u64`.
@@ -558,3 +659,6 @@ impl<'p> Types<'p> {
         Ok(variants)
     }
 }
+
+#[cfg(test)]
+mod test;

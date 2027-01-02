@@ -44,7 +44,7 @@ pub struct Entry {
     exports: Vec<String>,
     /// Exports that `mir2llvm` refuses.
     untranslated: Vec<String>,
-    /// Unreached LLVM symbols and refused MIR paths.
+    /// Unreached and refused canonical MIR keys.
     others: BTreeSet<(Kind, String)>,
     mode: Mode,
 }
@@ -100,6 +100,12 @@ impl Entry {
                 .as_array()
                 .and_then(|it| it.iter().map(|it| it.as_str().map(String::from)).collect());
             let names = names.ok_or_else(|| format!("{path}: {key} isn't a list of paths"))?;
+            let mut seen = BTreeSet::new();
+            for name in &names {
+                if !seen.insert(name.as_str()) {
+                    return Err(format!("{path}: duplicate {key} entry {name}"));
+                }
+            }
             let kind = match key.as_str() {
                 "exports" => {
                     entry.exports = names;
@@ -257,6 +263,16 @@ fn parse(text: &str, targets: &[Target]) -> Result<Vec<Entry>> {
 
 fn compare(entry: &Entry, verdicts: &[Verdict], has_files: bool, listed: bool) -> bool {
     let mut is_fine = true;
+    let mut seen_keys: BTreeMap<&str, &str> = BTreeMap::new();
+    for it in verdicts {
+        if let Some(previous) = seen_keys.insert(it.path.as_str(), it.name.as_str()) {
+            is_fine = false;
+            println!(
+                "  collision: key `{}` shared by {} and {}",
+                it.path, previous, it.name
+            );
+        }
+    }
     let mut found = BTreeSet::new();
     let mut counts = BTreeMap::from([
         (Kind::Validated, 0usize),
@@ -270,16 +286,7 @@ fn compare(entry: &Entry, verdicts: &[Verdict], has_files: bool, listed: bool) -
         if it.kind == Kind::Validated || !listed && it.kind == Kind::Unreached {
             continue;
         }
-        // Unreached functions are keyed by their complete LLVM symbol. The
-        // source comment can be shared by several generic instantiations.
-        let key = (
-            it.kind,
-            if it.kind == Kind::Unreached {
-                it.name.clone()
-            } else {
-                it.path.clone()
-            },
-        );
+        let key = (it.kind, it.path.clone());
         if !entry.others.contains(&key) {
             is_fine = false;
             println!("  {:?}: {} {}", it.kind, it.name, it.path);

@@ -480,6 +480,8 @@ pub enum Initial {
 
 #[derive(Debug)]
 pub struct Global {
+    /// The canonical key in the comment before it, when present.
+    pub path: Option<String>,
     pub is_constant: bool,
     pub is_thread_local: bool,
     pub initial: Vec<Initial>,
@@ -1460,6 +1462,7 @@ pub(crate) fn parse_imports<'a>(
         if let Some(it) = line.strip_prefix("; ") {
             path = Some(it.to_string());
         } else if line.is_empty() || target.header().contains(&line) {
+            path = None;
         } else if line.starts_with("define ") {
             let mut function = header(line, target).map_err(place)?;
             function.0.path = path.take();
@@ -1471,6 +1474,7 @@ pub(crate) fn parse_imports<'a>(
                 return Err(format!("two functions are called {name}"));
             }
         } else if line.starts_with("declare ") {
+            path = None;
             let runtime = target.declarations().contains(&line);
             let kind = if runtime {
                 Prototype::Runtime
@@ -1493,12 +1497,15 @@ pub(crate) fn parse_imports<'a>(
                 return Err(place("duplicate declaration".into()));
             }
         } else if line.starts_with('@') {
-            let (name, it) = global(line, target).map_err(place)?;
+            let (name, mut it) = global(line, target).map_err(place)?;
+            it.path = path.take();
             if module.globals.insert(name.clone(), it).is_some() {
                 return Err(format!("two globals are called {name}"));
             }
         } else if line == "!0 = !{}" || line == "!1 = !{i8 0, i8 2}" {
+            path = None;
         } else if let Some(it) = line.strip_prefix("attributes #0 = { nounwind") {
+            path = None;
             if attributes {
                 return Err(place("duplicate attributes #0".into()));
             }
@@ -1857,6 +1864,7 @@ fn global(line: &str, target: Target) -> Result<(String, Global)> {
     };
     reader.ends()?;
     let global = Global {
+        path: None,
         is_constant,
         is_thread_local,
         initial,

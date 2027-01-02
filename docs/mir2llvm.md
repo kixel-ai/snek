@@ -133,7 +133,7 @@ The time by the clock for `opt` and `llc` at `-O3` with 16 at a time, and the pr
 | `linux-x64` including C and JNI bindings, and the same on each other native target | 146,305 | 526 | 29 |
 | `wasm32` including web wrappers | 88,796 | 216 | 80 |
 
-[`coverage.toml`](../mir2llvm-tv/coverage.toml) lists each exception by target: unreached items by LLVM symbol, the others by MIR path. The validator fails on a missing or stale entry for the configurations it checks.
+[`coverage.toml`](../mir2llvm-tv/coverage.toml) lists each exception by target: `untranslated` by MIR export path, and `unreached` / `refused` by canonical monomorphized MIR key (report column five). The validator fails closed on any missing, stale, duplicate, or colliding key for the configurations it checks.
 
 **No crate is left out without a word**, which is **tested** by `just tv --check-coverage` and [its negative controls](../mir2llvm-tv/src/coverage/complete/test.rs). It finds each crate below `rattle` with an `[rs]`, a `[c]` or a `[js]`, and fails unless the file has it in exactly one place. Of 94 crates:
 
@@ -160,7 +160,7 @@ Pass a path such as `just tv --all-targets rattle/boundary` to restrict it to on
 
 **In another repository**, build [`snek` with the optional `tv` feature](development.md#translation-validation). Run `snek tv CRATE --target linux-x64,wasm32 --report report.tsv` to check a program's `[rs]` exports. The two targets shown are the default. `--target linux-arm64` checks a requested module on demand. Unknown constructs fail closed. Without a crate name the command takes all `[rs]` programs, or all paths in `--coverage FILE` when given. Paths in that file are relative to the repository root and may be under any `crates` pattern. Top-level lists apply to `linux-x64`, and the `wasm32` and `linux-arm64` subtables have independent lists. Without a manifest, unreached items are counted and all refusals fail. No list can excuse a failed goal or a timeout. `--timeout SECS` gives each solver 20 seconds per goal by default.
 
-Coverage `unreached` entries use the complete LLVM symbol from report column four. Generic instantiations can share one MIR path, so each symbol has its own allowlist entry.
+Coverage `unreached` entries use the canonical monomorphized MIR key from report column five (with generic arguments, `static `/`thread_local `/`table `/`dyn ` prefixes for non-functions, and a structural SHA-256 suffix if a deeply nested type truncates). Generic instantiations each have a distinct key, and any key collision within a module fails closed by name. Report column four keeps the LLVM symbol name.
 
 `--report FILE` writes tab-separated rows. What isn't validated has a line for each goal that is refuted or that no solver settles in time, and for what stopped the walk, with MIR's function and the number of its statement, LLVM's block and instruction, and the line of Rattle where the crate has a `lines.sha256` and this host its lines. A mismatch that already stops the walk while it learns which `alloca` is whose stands alone, as no goal is known by then. `--dump-smt FOLDER` writes each of those goals to a file, which `z3 FILE` or `bitwuzla --lang smt2 -m FILE` answers again. These messages are **tested** and prove nothing.
 

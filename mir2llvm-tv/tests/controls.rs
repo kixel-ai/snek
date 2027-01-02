@@ -3252,3 +3252,158 @@ fn a_byte_that_nothing_set() {
         "which may have no value",
     );
 }
+
+/// Stable unreached keys survive unrelated helper/static renumbering, distinguish generic
+/// instantiations, preserve keys across split codegen units, and fail closed on collisions
+/// or mismatched reached keys.
+#[test]
+fn unreached_keys_are_stable_monomorphization_unique_and_fail_closed_on_collision() {
+    let base_mir = "
+        static t::DEAD_STATIC: u32 = 7:u32
+        fn t::dead<T>(_0: t0) -> t0 { return _0 }
+        fn t::f(_0: u32) -> u32 {
+            let _1: u8 let _2: u16 let _3: non_null let _4: u32
+            if false:bool {
+                _1 = call t::dead<u8>(1:u8)
+                _2 = call t::dead<u16>(2:u16)
+                _3 = static_pointer t::DEAD_STATIC
+                _4 = load *(_3: u32)
+                return _4
+            } else {}
+            return _0
+        }
+    ";
+    let base_ll = translate(base_mir);
+    let base_all = verdicts(base_mir, &base_ll);
+    let unreached_map = |all: &[Verdict]| -> std::collections::BTreeMap<String, String> {
+        all.iter()
+            .filter(|v| v.kind == Kind::Unreached)
+            .map(|v| (v.path.clone(), v.name.clone()))
+            .collect()
+    };
+    let base_unreached = unreached_map(&base_all);
+    assert_eq!(
+        base_unreached.keys().cloned().collect::<Vec<_>>(),
+        vec!["static t::DEAD_STATIC", "t::dead<u16>", "t::dead<u8>"],
+        "{base_all:?}"
+    );
+    assert!(
+        base_all
+            .iter()
+            .all(|v| matches!(v.kind, Kind::Validated | Kind::Unreached)),
+        "{base_all:?}"
+    );
+
+    // Insert an unrelated helper and static before the dead branch to shift fNNN/sNNN counters.
+    let shifted_mir = "
+        static t::LIVE_STATIC: u32 = 1:u32
+        static t::DEAD_STATIC: u32 = 7:u32
+        fn t::live_helper(_0: u32) -> u32 {
+            let _1: non_null let _2: u32
+            _1 = static_pointer t::LIVE_STATIC
+            _2 = load *(_1: u32)
+            _2 = add.wrapping u32 _0, _2
+            return _2
+        }
+        fn t::dead<T>(_0: t0) -> t0 { return _0 }
+        fn t::f(_0: u32) -> u32 {
+            let _1: u8 let _2: u16 let _3: non_null let _4: u32
+            _4 = call t::live_helper(_0)
+            if false:bool {
+                _1 = call t::dead<u8>(1:u8)
+                _2 = call t::dead<u16>(2:u16)
+                _3 = static_pointer t::DEAD_STATIC
+                _4 = load *(_3: u32)
+                return _4
+            } else {}
+            return _4
+        }
+    ";
+    let shifted_ll = translate(shifted_mir);
+    let shifted_all = verdicts(shifted_mir, &shifted_ll);
+    let shifted_unreached = unreached_map(&shifted_all);
+    // Keys stay identical even though positional LLVM symbols actually renumbered.
+    assert_eq!(
+        shifted_unreached.keys().collect::<Vec<_>>(),
+        base_unreached.keys().collect::<Vec<_>>()
+    );
+    assert_ne!(
+        shifted_unreached["t::dead<u8>"], base_unreached["t::dead<u8>"],
+        "test must actually shift fNNN symbol indices"
+    );
+    assert_ne!(
+        shifted_unreached["static t::DEAD_STATIC"], base_unreached["static t::DEAD_STATIC"],
+        "test must actually shift sNNN symbol indices"
+    );
+
+    // Split units preserve the exact same canonical unreached keys.
+    let program = parse(shifted_mir).unwrap();
+    let exports = vec!["t::f".to_string()];
+    let units = mir2llvm::translate_units(
+        UnprovedProgram::new(&program).assume_proven_for_testing(),
+        &Request {
+            exports: &exports,
+            ..Request::default()
+        },
+        &NativeOptions {
+            facts: Facts::ALL,
+            ..NativeOptions::new(NativeTarget::LinuxX64)
+        },
+        4.try_into().unwrap(),
+    )
+    .unwrap();
+    let texts: Vec<String> = units.into_iter().map(|it| it.text).collect();
+    let unit_reports = subject::walk_units(&program, &texts, &exports).unwrap();
+    let (mut unit_all, _) = settle(&[unit_reports], 20, None).unwrap();
+    let unit_unreached = unreached_map(&unit_all.remove(0));
+    assert_eq!(
+        unit_unreached.keys().collect::<Vec<_>>(),
+        base_unreached.keys().collect::<Vec<_>>()
+    );
+
+    // Negative control 1: two unreached instantiations colliding on one key fail closed by name.
+    let dup_unreached = base_ll.replacen("; t::dead<u16>", "; t::dead<u8>", 1);
+    assert_ne!(dup_unreached, base_ll);
+    let collided = verdicts(base_mir, &dup_unreached);
+    let failed: Vec<_> = collided.iter().filter(|v| v.kind == Kind::Failed).collect();
+    assert_eq!(failed.len(), 2, "{collided:?}");
+    for v in &failed {
+        assert!(
+            v.findings[0]
+                .why
+                .contains("duplicate coverage key `t::dead<u8>`"),
+            "{v:?}"
+        );
+        assert!(
+            v.findings[0].why.contains(&base_unreached["t::dead<u8>"])
+                && v.findings[0].why.contains(&base_unreached["t::dead<u16>"]),
+            "{v:?}"
+        );
+    }
+
+    // Negative control 2: an unreached item colliding with a reached item's key fails closed.
+    let dup_reached = base_ll.replacen("; t::dead<u16>", "; t::f", 1);
+    let collided = verdicts(base_mir, &dup_reached);
+    let failed: Vec<_> = collided.iter().filter(|v| v.kind == Kind::Failed).collect();
+    assert_eq!(failed.len(), 2, "{collided:?}");
+    assert!(
+        failed
+            .iter()
+            .all(|v| v.findings[0].why.contains("duplicate coverage key `t::f`")),
+        "{failed:?}"
+    );
+
+    // Negative control 3: a reached item with a mismatched comment key fails closed by name.
+    let wrong_comment = base_ll.replacen("; t::f", "; t::wrong", 1);
+    let mismatched = verdicts(base_mir, &wrong_comment);
+    let failed = mismatched
+        .iter()
+        .find(|v| v.kind == Kind::Failed && v.path == "t::f")
+        .expect("mismatched reached key must fail");
+    assert!(
+        failed.findings[0]
+            .why
+            .contains("has key `t::wrong`, expected `t::f`"),
+        "{failed:?}"
+    );
+}

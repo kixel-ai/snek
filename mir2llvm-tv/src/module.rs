@@ -249,13 +249,43 @@ impl<'p> Module<'p> {
         Ok(())
     }
 
-    /// For people.
+    /// Canonical, monomorphization-unique key for a MIR symbol.
     pub fn path(&self, symbol: &Symbol) -> String {
         match symbol {
-            Symbol::Function(path, arguments) => format!("{path}{}", self.types.names(arguments)),
-            Symbol::Dispatch(name, ..) => format!("a `dyn` of {name}"),
-            Symbol::Static(path) | Symbol::ThreadLocal(path) | Symbol::Named(path) => path.clone(),
-            Symbol::Table(it) => format!("the table of {}", self.types.name(*it)),
+            Symbol::Function(path, arguments) => {
+                format!("{path}{}", self.types.canonical_names(arguments))
+            }
+            Symbol::Dispatch(name, part, purpose) => {
+                let part = part.map_or_else(String::new, |p| format!(".{p}"));
+                match purpose {
+                    Purpose::Call(index, more, parameters, result) => {
+                        let more = self.types.canonical_names(more);
+                        let params: Vec<String> = parameters
+                            .iter()
+                            .map(|&id| self.types.canonical_name(id))
+                            .collect();
+                        let result = self.types.canonical_name(*result);
+                        format!(
+                            "dyn {name}{part}::call#{index}{more}({}) -> {result}",
+                            params.join(", ")
+                        )
+                    }
+                    Purpose::Pointer(index, more) => {
+                        let more = self.types.canonical_names(more);
+                        format!("dyn {name}{part}::ptr#{index}{more}")
+                    }
+                    Purpose::Constant(index, ty) => {
+                        format!(
+                            "dyn {name}{part}::const#{index}: {}",
+                            self.types.canonical_name(*ty)
+                        )
+                    }
+                }
+            }
+            Symbol::Static(path) => format!("static {path}"),
+            Symbol::ThreadLocal(path) => format!("thread_local {path}"),
+            Symbol::Named(path) => path.clone(),
+            Symbol::Table(it) => format!("table {}", self.types.canonical_name(*it)),
         }
     }
 
@@ -473,8 +503,11 @@ impl<'p> Module<'p> {
         let functions = self.llvm.functions.iter();
         let functions = functions.map(|it| (&it.name, it.path.clone(), it.is_internal));
         // The parser takes no global that is seen outside.
-        let globals = self.llvm.globals.iter();
-        let globals = globals.map(|(name, _)| (name, None, true));
+        let globals = self
+            .llvm
+            .globals
+            .iter()
+            .map(|(name, global)| (name, global.path.clone(), true));
         for (name, path, is_internal) in functions.chain(globals) {
             if done.contains(name) {
                 continue;
@@ -496,6 +529,25 @@ impl<'p> Module<'p> {
             });
         }
         reports.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut by_key: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (index, report) in reports.iter().enumerate() {
+            by_key.entry(report.path.clone()).or_default().push(index);
+        }
+        for (key, indices) in by_key {
+            if indices.len() > 1 {
+                let names: Vec<String> = indices
+                    .iter()
+                    .map(|&index| reports[index].name.clone())
+                    .collect();
+                let why = format!(
+                    "duplicate coverage key `{key}` shared by {}",
+                    names.join(", ")
+                );
+                for index in indices {
+                    reports[index].outcome = Outcome::Failed(why.clone(), None);
+                }
+            }
+        }
         reports
     }
 
@@ -546,10 +598,21 @@ impl<'p> Module<'p> {
         }
     }
 
+    fn check_key(&self, name: &str, comment: Option<&str>, symbol: &Symbol) -> Step<()> {
+        if let Some(comment) = comment {
+            let expected = self.path(symbol);
+            if comment != expected {
+                return failed(format!("{name} has key `{comment}`, expected `{expected}`"));
+            }
+        }
+        Ok(())
+    }
+
     fn item(&mut self, symbol: &Symbol, name: &str) -> Step<()> {
         match symbol {
             Symbol::Function(path, arguments) => {
                 let code = self.internal(name)?;
+                self.check_key(name, code.path.as_deref(), symbol)?;
                 if let Some(operation) = path.strip_prefix(HEAP) {
                     return self.allocator(code, operation, path, arguments);
                 }
@@ -572,11 +635,24 @@ impl<'p> Module<'p> {
             }
             Symbol::Dispatch(trait_name, part, purpose) => {
                 let code = self.internal(name)?;
+                self.check_key(name, code.path.as_deref(), symbol)?;
                 self.dispatch(code, trait_name, *part, purpose)
             }
-            Symbol::Static(path) => self.statics(path, name),
-            Symbol::ThreadLocal(path) => self.thread_local(path, name),
-            Symbol::Table(witness) => self.table(*witness, name),
+            Symbol::Static(path) => {
+                let global = self.global(name)?;
+                self.check_key(name, global.path.as_deref(), symbol)?;
+                self.statics(path, name)
+            }
+            Symbol::ThreadLocal(path) => {
+                let global = self.global(name)?;
+                self.check_key(name, global.path.as_deref(), symbol)?;
+                self.thread_local(path, name)
+            }
+            Symbol::Table(witness) => {
+                let global = self.global(name)?;
+                self.check_key(name, global.path.as_deref(), symbol)?;
+                self.table(*witness, name)
+            }
             Symbol::Named(_) => Err("a name without an item".into()),
         }
     }
