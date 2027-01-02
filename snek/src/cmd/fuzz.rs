@@ -689,8 +689,10 @@ pub fn run(cli: Fuzz) -> Result<ExitCode> {
 
     let (program, interface) = load_program(&repo, &manifest, &folder, &entry, &cli)?;
     let options = fuzz::options(native_target, build_mode);
+    let model_only = manifest.model_only();
     let request = Request {
         interface: interface.as_ref(),
+        model_only: &model_only,
         ..Request::default()
     };
     let llvm_module = fuzz::translate(&program, &entry, &request, &options)
@@ -764,8 +766,9 @@ pub fn run(cli: Fuzz) -> Result<ExitCode> {
                     .unwrap_or(0)
             };
 
+            #[cfg_attr(not(feature = "rs"), allow(unused_mut))]
             let mut combined_stderr = ran.stderr;
-            let with_rs = if cli.with_rs {
+            let with_rs: Option<WithRsReport> = if cli.with_rs {
                 #[cfg(feature = "rs")]
                 {
                     let rs_out = replay_rs::run_rs_replay(
