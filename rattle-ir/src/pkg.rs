@@ -3,6 +3,7 @@
 //! It is one line-broken JSON object, whose keys are in order at each level, so one proof has one text and one hash:
 //!
 //! - `schema_version` is [`SCHEMA_VERSION`]. This refuses any other.
+//! - `provenance` carries the authenticated MIR kind and exact axiom list. It is required even for unproved inputs.
 //! - `program` has the items of the MIR, each a function, type, impl, static or thread-local. Their order is that in which
 //!   `mirtext` reached them. Words such as `add.strict` are what Rattle's semantics calls something, and the bits of a
 //!   constant are a string, as they can be more than 64.
@@ -37,7 +38,53 @@ pub use hosted::{HOSTED_VERSION, hosted};
 type Result<T> = std::result::Result<T, String>;
 
 /// The only version that this reads. `SCHEMA_VERSION` in `rattle/mirtext/src/main.rt` is the one that is written.
-pub const SCHEMA_VERSION: u32 = 4;
+pub const SCHEMA_VERSION: u32 = 5;
+
+/// The kind repeated inside the checksummed MIR payload. A package must itself
+/// come from a trusted verdict or a verified digest before relying on this.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum MirKind {
+    ProvedMir,
+    ConditionalMir,
+    #[default]
+    UnprovedMir,
+}
+
+/// The exact text of the verdict's axiom list travels with its kind.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Provenance {
+    pub kind: MirKind,
+    pub axioms: String,
+}
+
+impl Provenance {
+    fn validate(&self) -> Result<()> {
+        match self.kind {
+            // Rattle permits independently trusted logic axioms on this
+            // kind. Snek has no policy for accepting such assumptions.
+            MirKind::ProvedMir if !self.axioms.is_empty() => {
+                Err("ProvedMir with logic axioms is unsupported".into())
+            }
+            MirKind::ConditionalMir if self.axioms.trim().is_empty() => {
+                Err("ConditionalMir has no axioms".into())
+            }
+            MirKind::UnprovedMir if !self.axioms.is_empty() => {
+                Err("UnprovedMir cannot attest axioms".into())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn require_verdict(&self) -> Result<()> {
+        self.validate()?;
+        if self.kind == MirKind::UnprovedMir {
+            return Err("UnprovedMir is not a verdict".into());
+        }
+        Ok(())
+    }
+}
 
 /// The MIR of a proven crate, and its public items.
 #[derive(Clone, Debug)]
@@ -109,44 +156,135 @@ impl Package {
     /// Reads what `mirtext package` wrote.
     pub fn read(json: &[u8]) -> Result<Package> {
         let whole: Whole = parse(json)?;
-        let interface = Interface {
-            targets: whole.targets,
-            ..whole.interface
-        };
-        for (path, it) in &interface.types {
-            if it.variances.len() != it.lifetimes.len() {
-                return Err(format!(
-                    "this package is damaged: {path} has {} variances for {} lifetimes",
-                    it.variances.len(),
-                    it.lifetimes.len()
-                ));
-            }
-        }
+        whole.provenance.require_verdict()?;
+        Self::decode(whole)
+    }
+
+    /// Explicitly permits a package without a verdict for tooling and tests.
+    pub fn read_unproved(json: &[u8]) -> Result<Package> {
+        Self::decode(parse(json)?)
+    }
+
+    fn decode(whole: Whole<'_>) -> Result<Package> {
+        let interface = checked_interface(whole.interface, whole.targets)?;
         Ok(Package {
-            program: decode::program(&whole.program)?,
+            program: decode::program(&whole.program, whole.provenance)?,
             interface,
         })
     }
 }
 
-/// Reads only what `mirtext program` wrote. Full packages require [`Package::read`].
-pub fn program(json: &[u8]) -> Result<Program> {
-    decode::program(&parse::<Bare>(json)?.program)
+fn checked_interface(
+    mut interface: Interface,
+    targets: BTreeMap<String, Vec<String>>,
+) -> Result<Interface> {
+    for (path, it) in &interface.types {
+        if it.variances.len() != it.lifetimes.len() {
+            return Err(format!(
+                "this package is damaged: {path} has {} variances for {} lifetimes",
+                it.variances.len(),
+                it.lifetimes.len()
+            ));
+        }
+    }
+    interface.targets = targets;
+    Ok(interface)
 }
 
-/// The text of the MIR in either, as [`crate::parse`] reads it. With `functions`, it is only that of
-/// these, and of the types that they name.
-pub fn text(json: &[u8], functions: &[String]) -> Result<String> {
-    let pkg: AnyPackage = parse(json)?;
-    if pkg.interface.is_some() {
-        if pkg.targets.is_none() {
-            return Err("this isn't a package of `mirtext`: missing field `targets`".into());
+/// Reads only what `mirtext program` wrote. Full packages require [`Package::read`].
+pub fn program(json: &[u8]) -> Result<Program> {
+    let bare: Bare = parse(json)?;
+    bare.provenance.require_verdict()?;
+    decode::program(&bare.program, bare.provenance)
+}
+
+/// Explicitly permits unproved entries, including marked MIR and joined bodies.
+pub fn unproved_program(json: &[u8]) -> Result<Program> {
+    let bare: Bare = parse(json)?;
+    decode::program(&bare.program, bare.provenance)
+}
+
+/// Compare every wire item, including missing items and constructs not yet
+/// supported by the translators. The package also contains the thread finalizer.
+pub fn compare_joined(
+    entry: &str,
+    joined: &[u8],
+    verdict: &[u8],
+    package: &[u8],
+    expected: MirKind,
+) -> Result<(Program, Option<Interface>)> {
+    let proven: Bare = parse(verdict)?;
+    proven.provenance.require_verdict()?;
+    if proven.provenance.kind != expected {
+        return Err(format!(
+            "expected {expected:?}, got {:?}",
+            proven.provenance.kind
+        ));
+    }
+    let joined: Bare = parse(joined)?;
+    joined.provenance.validate()?;
+    if joined.provenance.kind != MirKind::UnprovedMir {
+        return Err("the joined bodies must be UnprovedMir".into());
+    }
+    if joined.program != proven.program {
+        return Err("the joined MIR isn't the one that was proven".into());
+    }
+    if !joined
+        .program
+        .iter()
+        .any(|it| matches!(it, wire::Item::Function(f) if f.name == entry))
+    {
+        return Err(format!("the verdict lacks entry {entry}"));
+    }
+    let pkg = any_package(package)?;
+    if pkg.provenance != joined.provenance {
+        return Err("the hosted package must come from the unproved join".into());
+    }
+    let mut packed = std::collections::HashMap::new();
+    for item in &pkg.program {
+        if packed.insert(item.key(), item).is_some() {
+            return Err(format!(
+                "duplicate item in hosted package: {:?}",
+                item.key()
+            ));
         }
+    }
+    for item in &joined.program {
+        if packed.get(&item.key()) != Some(&item) {
+            return Err(format!(
+                "the hosted package differs from the joined MIR at {:?}",
+                item.key()
+            ));
+        }
+    }
+    Ok((
+        decode::program(&pkg.program, proven.provenance)?,
+        pkg.interface,
+    ))
+}
+
+/// Read either shape once, with the same checks for display and for the hosted witness.
+fn any_package(json: &[u8]) -> Result<AnyPackage<'_>> {
+    let mut pkg: AnyPackage = parse(json)?;
+    pkg.provenance.validate()?;
+    if let Some(interface) = pkg.interface.take() {
+        let targets = pkg
+            .targets
+            .take()
+            .ok_or("this isn't a package of `mirtext`: missing field `targets`")?;
+        pkg.interface = Some(checked_interface(interface, targets)?);
     } else if pkg.targets.is_some() {
         return Err("this isn't a package of `mirtext`: unknown field `targets`".into());
     } else if pkg.metadata.is_some() {
         return Err("this isn't a package of `mirtext`: unknown field `metadata`".into());
     }
+    Ok(pkg)
+}
+
+/// The text of the MIR in either, as [`crate::parse`] reads it. With `functions`, it is only that of
+/// these, and of the types that they name.
+pub fn text(json: &[u8], functions: &[String]) -> Result<String> {
+    let pkg = any_package(json)?;
     if functions.is_empty() {
         Ok(text::all(&pkg.program))
     } else {
@@ -162,6 +300,7 @@ trait HasVersion {
 #[serde(deny_unknown_fields)]
 struct Whole<'a> {
     schema_version: u32,
+    provenance: Provenance,
     #[serde(borrow)]
     program: Vec<wire::Item<'a>>,
     interface: Interface,
@@ -183,6 +322,7 @@ type Metadata = BTreeMap<String, IgnoredAny>;
 #[serde(deny_unknown_fields)]
 struct Bare<'a> {
     schema_version: u32,
+    provenance: Provenance,
     #[serde(borrow)]
     program: Vec<wire::Item<'a>>,
 }
@@ -204,6 +344,7 @@ fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
 #[serde(deny_unknown_fields)]
 struct AnyPackage<'a> {
     schema_version: u32,
+    provenance: Provenance,
     #[serde(borrow)]
     program: Vec<wire::Item<'a>>,
     #[serde(default, deserialize_with = "present")]

@@ -15,7 +15,7 @@ Verified baseline on `main`:
 Implementation steps:
 
 1. **Port core MIR model, parser, and `.rpkg.zst` decoder (`rattle/rattle_ir`):**
-   - Port `syntax`, `interface`, `pkg` (using `rattle/snek_json` and `rattle/snek_zstd`, enforcing fail-closed `SCHEMA_VERSION` and `ProvedMir`/`ConditionalMir`/`UnprovedMir` provenance checks landed in [`/quest/m12/authenticated-proved-mir-handoff.md`](/quest/m12/authenticated-proved-mir-handoff.md)), and `parse` (hand-written `.mir` parser for tests and `mir2llvm` fixtures).
+   - Port `syntax`, `interface`, `pkg` (using `rattle/snek_json` and `rattle/snek_zstd`, enforcing fail-closed `SCHEMA_VERSION` and `ProvedMir`/`ConditionalMir`/`UnprovedMir` provenance checks landed in `/quest/m12/authenticated-proved-mir-handoff.md`), and `parse` (hand-written `.mir` parser for tests and `mir2llvm` fixtures).
    - Port `types`, `layout` (all 64-bit, 32-bit, and big-endian layouts), `join`, `arms`, `marks`, `modules`, `stdlib`, `unwind`, `surface`, `words`, `written`, and pure `proof` hash/sibling verification (using `rattle/sha256`).
    - Add `specs/Allows.antt` proving zero syscalls and zero panics across the entire pure `rattle_ir` library.
 2. **Port `rattle-ir/fixtures` → `rattle/rattle_fixtures`:**
@@ -26,10 +26,6 @@ Implementation steps:
      - Differential test decoding every committed `.rpkg.zst` in `snek` plus every `.mir` fixture in `mir2llvm/tests/*.mir` and comparing normalized AST, `Interface`, layouts (64-bit, 32-bit, i686, s390x, wasm32), `surface`, `unwind`, and `written` outputs against Rust `rattle-ir` — plus negative controls for corrupt zstd, unknown schema versions, mismatched sibling hashes, and `UnprovedMir` refusal.
      - Benchmark `rattle_ir` parsing the 160 MB `compiler/cli/rattle` package JSON against Rust `rattle-ir`'s recorded 1.21s baseline ([`quest/m19/README.md`](/quest/m19/README.md#plan)) and fix any algorithmic regression before landing.
      - Run `just fix`, `just docs`, and `nix develop --command quest gate just ci`.
-
-## Required
-
-- [Consume authenticated MirFile header and conditional verdict --mir from kixel-ai/rattle](/quest/m12/authenticated-proved-mir-handoff.md) - defines `MirFile` provenance (`ProvedMir`/`ConditionalMir`/`UnprovedMir`) in `rattle-ir/src/pkg.rs` and `rattle verdict --mir` inherited by Waves 2–4
 
 ## Related
 

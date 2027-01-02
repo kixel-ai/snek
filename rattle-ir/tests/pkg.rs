@@ -59,15 +59,15 @@ fn another_version_is_refused_whatever_it_has() {
     // `pkg::text` rejects partial Whole/Bare hybrids and explicit null fields.
     for (bad, why) in [
         (
-            json!({ "schema_version": SCHEMA_VERSION, "program": [], "targets": {} }),
+            json!({ "schema_version": SCHEMA_VERSION, "program": [], "provenance": {"kind":"proved-mir","axioms":""}, "targets": {} }),
             "unknown field `targets`",
         ),
         (
-            json!({ "schema_version": SCHEMA_VERSION, "program": [], "metadata": {} }),
+            json!({ "schema_version": SCHEMA_VERSION, "program": [], "provenance": {"kind":"proved-mir","axioms":""}, "metadata": {} }),
             "unknown field `metadata`",
         ),
         (
-            json!({ "schema_version": SCHEMA_VERSION, "program": [], "interface": null }),
+            json!({ "schema_version": SCHEMA_VERSION, "program": [], "provenance": {"kind":"proved-mir","axioms":""}, "interface": null }),
             "isn't a package",
         ),
     ] {
@@ -131,7 +131,8 @@ fn records(it: &Value, path: &str, found: &mut Vec<String>) {
 #[test]
 fn no_field_can_be_left_out_or_added() {
     let whole = value_of("boundary");
-    let parts = ["schema_version", "targets"].map(|it| (it.to_owned(), whole[it].clone()));
+    let parts =
+        ["schema_version", "targets", "provenance"].map(|it| (it.to_owned(), whole[it].clone()));
     let mut small: serde_json::Map<String, Value> = parts.into_iter().collect();
     // One of each kind, as the whole is too much to read once for each field.
     let of = |section: &str, name: &str| json!({ name: whole["interface"][section][name] });
@@ -308,7 +309,7 @@ fn conversions_are_there() {
 
 #[test]
 fn sha_vectors_keep_both_operands_and_lane_counts_in_text() {
-    let package = json!({"schema_version": SCHEMA_VERSION, "program": [{"function": {
+    let package = json!({"schema_version": SCHEMA_VERSION, "provenance":{"kind":"proved-mir","axioms":""}, "program": [{"function": {
         "name": "compress", "parameters": ["t0", "t1"], "variables": ["t2"], "result": "t1",
         "entry": null, "hint": [],
         "generics": {"parameters": 0, "terms": [
@@ -329,7 +330,7 @@ fn sha_vectors_keep_both_operands_and_lane_counts_in_text() {
 #[test]
 fn discriminants_are_one_for_each_variant() {
     let with = |discriminants: Value| {
-        json!({"schema_version": SCHEMA_VERSION, "program": [{"type": {
+        json!({"schema_version": SCHEMA_VERSION, "provenance":{"kind":"proved-mir","axioms":""}, "program": [{"type": {
             "name": "c::E", "align": 1, "discriminants": discriminants, "hides_niche": false,
             "generics": {"parameters": 0, "terms": []}, "orders": [], "tag": null, "valid": null,
             "variants": [[], []]
@@ -497,6 +498,55 @@ fn what_a_used_crate_promises_is_there() {
     let all = own.interface.declared.iter();
     let mut own = all.filter(|(path, _)| path.starts_with("kuic_provider::"));
     assert!(own.any(|(_, it)| it.source.iter().any(|line| line.contains("ensures"))));
+}
+
+#[test]
+fn a_program_must_say_which_verdict_and_assumptions_it_has() {
+    let mut value = json!({"schema_version":SCHEMA_VERSION, "program":[]});
+    let display = |value: &Value| pkg::text(value.to_string().as_bytes(), &[]);
+    assert!(
+        display(&value)
+            .unwrap_err()
+            .contains("missing field `provenance`")
+    );
+    let read = |it: &Value| pkg::program(it.to_string().as_bytes());
+    assert!(
+        read(&value)
+            .unwrap_err()
+            .contains("missing field `provenance`")
+    );
+    value["provenance"] = json!({"kind":"other-mir","axioms":""});
+    assert!(read(&value).unwrap_err().contains("unknown variant"));
+    value["provenance"] = json!({"kind":"conditional-mir","axioms":""});
+    assert!(
+        read(&value)
+            .unwrap_err()
+            .contains("ConditionalMir has no axioms")
+    );
+    value["provenance"]["axioms"] = "axiom app::foreign\n".into();
+    assert_eq!(
+        read(&value).unwrap().provenance.axioms,
+        "axiom app::foreign\n"
+    );
+    value["provenance"]["kind"] = "proved-mir".into();
+    assert!(
+        display(&value)
+            .unwrap_err()
+            .contains("ProvedMir with logic axioms")
+    );
+    assert!(
+        read(&value)
+            .unwrap_err()
+            .contains("ProvedMir with logic axioms")
+    );
+    value["provenance"] = json!({"kind":"unproved-mir","axioms":""});
+    assert!(
+        read(&value)
+            .unwrap_err()
+            .contains("UnprovedMir is not a verdict")
+    );
+    let program = pkg::unproved_program(value.to_string().as_bytes()).unwrap();
+    assert_eq!(program.provenance.kind, pkg::MirKind::UnprovedMir);
 }
 
 #[test]
