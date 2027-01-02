@@ -34,6 +34,7 @@ fn a_module_goes_only_with_its_own_options() {
             with(|it| it.is_sanitized = true),
             "`is_sanitized` is false, and not true",
         ),
+        (with(|it| it.is_fuzzed = true), "`is_fuzzed`"),
         (with(|it| it.is_checked = true), "`is_checked`"),
         (with(|it| it.has_debug = true), "`has_debug`"),
         (with(|it| it.facts = Facts::ALL), "its facts"),

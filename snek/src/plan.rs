@@ -138,6 +138,12 @@ pub enum Mode {
         /// Its path, such as `spike::sum`.
         path: String,
     },
+    /// Compile the last one (program or library) and print the MIR of this function and of all that it calls, without building a
+    /// hosted executable. This proves nothing.
+    EntryMir {
+        /// Its path, such as `sample::fuzz_target`.
+        path: String,
+    },
     /// Compile the last one, a program, with a compiler that marks where each statement of MIR is written, and print the MIR
     /// of some functions. This proves nothing.
     Marks {
@@ -952,6 +958,13 @@ impl Plan {
                 self.entry(&crates, last, path, last.name(), tools);
                 return Ok(());
             }
+            Mode::EntryMir { path } => {
+                if !last.has("src/main.rt") && !last.has("src/lib.rt") {
+                    return Err(Error::NotALibrary(last.folder.clone()));
+                }
+                self.entry_mir(&crates, last, path, tools);
+                return Ok(());
+            }
             Mode::Marks { functions } => {
                 self.marks(&crates, last, *functions, tools);
                 return Ok(());
@@ -1471,6 +1484,33 @@ impl Plan {
             kept: None,
         });
         (planned, step, object)
+    }
+
+    /// Prints the MIR of one function and of all that it calls, with no proof and without building a hosted executable.
+    fn entry_mir(&mut self, crates: &[Crate], last: &Crate, path: &str, tools: &Tools) {
+        let planned = self.compiled(crates, last);
+        let join = self.join_tool(tools);
+        let mirtext = self.tool("mirtext", tools);
+        let printed = format!("proofs/{}.entry.json", last.name());
+        let mut command = words(["entry"]);
+        command.extend(words([last.name(), path]));
+        command.extend(library().into_iter().map(|it| in_library(it, "rtb")));
+        let mut draft = Draft {
+            kind: Kind::Entry,
+            crate_name: last.name().to_owned(),
+            command,
+            inputs: BTreeMap::new(),
+        };
+        draft
+            .reads(Some(join), "proofs/join".to_owned())
+            .reads(Some(mirtext), "proofs/mirtext".to_owned());
+        for it in &planned {
+            draft
+                .add(vec![it.file("rtb")])
+                .reads(it.bodies, it.file("rtb"));
+        }
+        let step = self.push(draft.done(vec![printed]));
+        self.aim(&last.folder, Claim::Unproved, vec![step]);
     }
 
     /// Prints the MIR of a function and of all that it calls, with no proof.

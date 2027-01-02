@@ -456,6 +456,12 @@ enum Task {
     /// Needs the shell that `just c` opens. It is tested, and no proof covers it.
     #[cfg(feature = "llvm")]
     C(c::Task),
+    /// Fuzz a Rattle target with libFuzzer or deterministically replay a corpus
+    ///
+    /// Lowers Rattle MIR with checked facts, LLVM AddressSanitizer, and (for fuzzing) LLVM SanitizerCoverage, and compiles
+    /// C runtime/shims with ASan + UBSan. This is tested only, and proves nothing.
+    #[cfg(feature = "llvm")]
+    Fuzz(cmd::fuzz::Fuzz),
     /// Validate LLVM IR against the MIR of [rs] exports with Z3 and Bitwuzla, before optimization
     #[cfg(feature = "tv")]
     Tv(tv::Task),
@@ -2534,6 +2540,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Task::Js(task) => js::run(task).map(|()| ExitCode::SUCCESS),
         #[cfg(feature = "llvm")]
         Task::C(task) => c::run(task).map(|()| ExitCode::SUCCESS),
+        #[cfg(feature = "llvm")]
+        Task::Fuzz(task) => cmd::fuzz::run(task),
         #[cfg(feature = "tv")]
         Task::Tv(task) => tv::run(task),
         #[cfg(feature = "ffi")]

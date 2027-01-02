@@ -4,7 +4,7 @@
 
 Extend `snek test --native` (established by [`native-rattle-workspace-workflow.md`](/quest/m24/native-rattle-workspace-workflow.md)) with declared `[foreign.hosted]` C reference-oracle linking (`libopenh264`, `libavcodec`, `libopus`, etc.), deterministic oracle version/input hashing with fail-closed missing-library/missing-tool refusal, and dual `mir2llvm` + `mir2rs` verification from shared `.rt` test suites — so `moq-dev/kodecs` can retire outer Rust test harnesses without losing `crates.io`, SIMD, 32-bit, or Miri parity coverage.
 
-Non-goals: duplicating the core `snek test --native` runner (owned by [`native-rattle-workspace-workflow.md`](/quest/m24/native-rattle-workspace-workflow.md)), bundling libFuzzer (`snek fuzz`, split into [`snek-fuzz-libfuzzer-and-replay.md`](/quest/m23/snek-fuzz-libfuzzer-and-replay.md)), bundling `swole` benchmark discovery (split into [`snek-bench-swole-discovery.md`](/quest/m23/snek-bench-swole-discovery.md)), or claiming Rattle proofs over foreign C reference oracles or unproved test harnesses.
+Non-goals: duplicating the core `snek test --native` runner (owned by [`native-rattle-workspace-workflow.md`](/quest/m24/native-rattle-workspace-workflow.md)), bundling libFuzzer (`snek fuzz`, delivered in [`#1044`](https://github.com/kixel-ai/snek/pull/1044)), bundling `swole` benchmark discovery (split into [`snek-bench-swole-discovery.md`](/quest/m23/snek-bench-swole-discovery.md)), or claiming Rattle proofs over foreign C reference oracles or unproved test harnesses.
 
 ## Plan
 
@@ -45,7 +45,6 @@ Implementation steps:
 
 - [Add native Rattle workspace workflow (snek build, snek run, snek test --native)](/quest/m24/native-rattle-workspace-workflow.md) - establishes `snek test --native` and unproved `#[test]` execution (logical prerequisite in `m24`)
 
-- [Add snek fuzz libFuzzer driver and deterministic corpus replay](/quest/m23/snek-fuzz-libfuzzer-and-replay.md) - Part 2 of `#935` (`snek fuzz`), kept as a separate runner
 - [Replace Valgrind Callgrind in snek bench with SwoleSim and native bench discovery](/quest/m23/snek-bench-swole-discovery.md) - Part 3 of `#935` (`snek bench` / `SWOLE_PROTOCOL` v3), kept as a separate runner
 - [Wire rs, c, js, ffi, tv, release, build, run, and test into native-Rattle snek](/quest/m24/rattle-snek-cli-backends-and-test.md) - self-hosted `snek` carries forward oracle and dual-backend `snek test --native` flags
 - [Add Windows x86-64 hosted runtime to mir2llvm](/quest/m24/hosted-windows-x64-runtime.md) - enables Windows native test execution

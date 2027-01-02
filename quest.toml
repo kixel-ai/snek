@@ -1037,6 +1037,37 @@ if rattle/snek.sh toolchain --can-prove; then
 fi
 """
 
+# Deterministic bounded `snek fuzz` end-to-end checks (fixed --runs and --seed): coverage-guided discovery, crash minimization,
+# corpus merge, deterministic replay with --with-rs parity, planted strict overflow + ASan OOB bugs, and fail-closed guards.
+# Measured on x86_64-linux: ~11s warm / ~25s cold, ~4.5 CPUs, 1.98 GiB peak RSS -> 5 CPUs / 4G.
+[tests.snek-fuzz]
+tier = "gate"
+cpus = 5
+memory = "4G"
+after = ["ffi-tools"]
+cache = false
+paths = [
+  "flake.lock",
+  "flake.nix",
+  "mir2rs-rt/src/**",
+  "mir2rs/src/**",
+  "nix/shells/default.nix",
+  "nix/shells/llvm.nix",
+  "nix/with-llvm.sh",
+  "rattle-ir/fixtures/src/**",
+  "rattle/**/snek.toml",
+  "rattle/snek.sh",
+  "snek-release/src/**",
+  "snek/**",
+]
+run = """
+export SNEK_BIN="$PWD/.tmp/targets/setup/ffi/debug/snek"
+if rattle/snek.sh toolchain --can-prove; then
+  rattle/snek.sh toolchain --unsafe-rust-runner
+  nix/with-llvm.sh env CARGO_TARGET_DIR="$PWD/.tmp/targets/snek-fuzz" cargo test -p snek --test fuzz -- --ignored
+fi
+"""
+
 # What `just migrate` runs, which has a workspace of its own, so that nothing else builds its parser of Rust.
 [tests.migrate]
 tier = "gate"

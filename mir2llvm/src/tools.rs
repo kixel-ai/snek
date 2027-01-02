@@ -319,16 +319,51 @@ pub(crate) fn check_level(level: u32) -> Result<()> {
     }
 }
 
-/// What runs over each module of ours: LLVM's own passes at this level, and AddressSanitizer's if the options want it.
+/// Extra `opt` flags required by the `sancov-module` pass for libFuzzer coverage instrumentation.
+pub const SANCOV_FLAGS: [&str; 5] = [
+    "-sanitizer-coverage-level=3",
+    "-sanitizer-coverage-inline-8bit-counters",
+    "-sanitizer-coverage-pc-table",
+    "-sanitizer-coverage-trace-compares",
+    "-sanitizer-coverage-stack-depth",
+];
+
+/// What runs over each module of ours: LLVM's own passes at this level, SanitizerCoverage for fuzzing, and AddressSanitizer's if
+/// the options want them. Single source of truth shared by units, libraries, and fuzz targets.
 pub fn pipeline(level: u32, options: impl Into<Options>) -> String {
+    let options = options.into();
     let mut passes = Vec::new();
     if level > 0 {
         passes.push(format!("default<O{level}>"));
     }
-    if options.into().is_sanitized() {
+    if options.is_fuzzed() {
+        passes.push("sancov-module".into());
+    }
+    if options.is_sanitized() {
         passes.push("asan".into());
     }
     passes.join(",")
+}
+
+/// Extra CLI flags for `opt` matching [`pipeline`] for these options.
+pub fn opt_flags(options: impl Into<Options>) -> &'static [&'static str] {
+    if options.into().is_fuzzed() {
+        &SANCOV_FLAGS
+    } else {
+        &[]
+    }
+}
+
+/// `opt` configured for these options and optimization level, or `None` when no passes need to run.
+pub fn opt_for(level: u32, options: impl Into<Options>, from: &Path, to: &Path) -> Option<Command> {
+    let options = options.into();
+    let names = pipeline(level, options);
+    if names.is_empty() {
+        return None;
+    }
+    let mut opt = passes(&names, from, to);
+    opt.args(opt_flags(options));
+    Some(opt)
 }
 
 /// What an object becomes a part of.
@@ -424,6 +459,96 @@ pub fn address_sanitizer() -> Result<String> {
         )),
         false => Err(format!("clang has no {name}")),
     }
+}
+
+/// Candidate compiler-rt library filenames for libFuzzer on a supported native target.
+pub(crate) fn fuzzer_runtime_candidates(target: NativeTarget) -> Result<&'static [&'static str]> {
+    match target {
+        NativeTarget::LinuxX64 => Ok(&["libclang_rt.fuzzer-x86_64.a", "libclang_rt.fuzzer.a"]),
+        NativeTarget::LinuxArm64 => Ok(&["libclang_rt.fuzzer-aarch64.a", "libclang_rt.fuzzer.a"]),
+        NativeTarget::MacArm64 => Ok(&["libclang_rt.fuzzer_osx.a"]),
+        other => Err(format!(
+            "libclang_rt.fuzzer is unsupported on target `{}` ({})",
+            other.name(),
+            other.triple()
+        )),
+    }
+}
+
+/// Candidate compiler-rt library filenames for AddressSanitizer on a supported native target.
+pub(crate) fn asan_runtime_candidates(target: NativeTarget) -> Result<&'static [&'static str]> {
+    match target {
+        NativeTarget::LinuxX64 => Ok(&[
+            "libclang_rt.asan-x86_64.a",
+            "libclang_rt.asan.a",
+            "libclang_rt.asan-x86_64.so",
+        ]),
+        NativeTarget::LinuxArm64 => Ok(&[
+            "libclang_rt.asan-aarch64.a",
+            "libclang_rt.asan.a",
+            "libclang_rt.asan-aarch64.so",
+        ]),
+        NativeTarget::MacArm64 => Ok(&["libclang_rt.asan_osx_dynamic.dylib"]),
+        other => Err(format!(
+            "libclang_rt.asan is unsupported on target `{}` ({})",
+            other.name(),
+            other.triple()
+        )),
+    }
+}
+
+fn find_runtime_with(
+    clang_cmd: impl Fn(&str) -> Result<Command>,
+    runtime_name: &str,
+    candidates: &[&str],
+) -> Result<PathBuf> {
+    for &candidate in candidates {
+        let mut cmd = clang_cmd(candidate)?;
+        let out = run_within(&mut cmd, Duration::from_secs(60))?;
+        let trimmed = out.trim();
+        let path = Path::new(trimmed);
+        if path.is_absolute() && path.is_file() {
+            return Ok(path.to_path_buf());
+        }
+    }
+    let checked = candidates.join(", ");
+    if BUNDLE.get().is_some() {
+        Err(format!(
+            "missing {runtime_name} (checked {checked}): the downloaded stripped LLVM {LLVM} bundle omits compiler-rt runtimes; use `nix develop .#llvm` or put a full LLVM {LLVM} with compiler-rt on PATH"
+        ))
+    } else {
+        Err(format!(
+            "clang lacks {runtime_name} (checked {checked}); install LLVM {LLVM} compiler-rt or use `nix develop .#llvm`"
+        ))
+    }
+}
+
+/// Locates `libclang_rt.fuzzer` via the host `clang`, failing closed by name if absent.
+pub fn fuzzer_runtime(target: NativeTarget) -> Result<PathBuf> {
+    let candidates = fuzzer_runtime_candidates(target)?;
+    find_runtime_with(
+        |candidate| {
+            let mut cmd = clang(target)?;
+            cmd.arg(format!("-print-file-name={candidate}"));
+            Ok(cmd)
+        },
+        "libclang_rt.fuzzer",
+        candidates,
+    )
+}
+
+/// Locates `libclang_rt.asan` via the host `clang`, failing closed by name if absent.
+pub fn asan_runtime(target: NativeTarget) -> Result<PathBuf> {
+    let candidates = asan_runtime_candidates(target)?;
+    find_runtime_with(
+        |candidate| {
+            let mut cmd = clang(target)?;
+            cmd.arg(format!("-print-file-name={candidate}"));
+            Ok(cmd)
+        },
+        "libclang_rt.asan",
+        candidates,
+    )
 }
 
 /// Writes a file, or says which one it can't write.

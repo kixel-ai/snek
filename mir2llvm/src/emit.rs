@@ -384,6 +384,9 @@ impl<'t> Emitter<'t> {
         if self.options.is_sanitized() {
             text += " sanitize_address";
         }
+        if self.options.is_fuzzed() {
+            text += " optforfuzzing";
+        }
         if let (true, Some(target)) = (self.debug.is_some(), self.options.target().native()) {
             text += " uwtable";
             if let Some(frame_pointer) = target.frame_pointer() {

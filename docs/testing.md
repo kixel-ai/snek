@@ -173,6 +173,23 @@ What else it found is fixed, each with a test:
 
 What it found so far is fixed: `snek ffi` hashed a value whose type is `Eq` but not `Hash`, which Rattle refuses, panicked on a tuple within a tuple in Python, and wrote glue for Node that Rattle refuses for a `MaybeNan`.
 
+## Coverage-guided fuzzing and deterministic replay (`snek fuzz`)
+
+`snek fuzz <crate> <target>` compiles a Rattle fuzz entry point (`fn(&[u8])`) through `mir2llvm` and runs it natively under libFuzzer or a deterministic corpus replay driver. This is **tested only**, and proves nothing: Rattle's proof ends at 64-bit MIR, and fuzzing checks dynamic inputs rather than establishing a formal proof.
+
+- **Instrumentation boundaries (no conflation):**
+  - Lowered Rattle MIR runs with **ASan + `mir2llvm` checked facts (`NativeOptions::is_checked`)**, plus **LLVM `SanitizerCoverage`** (`8-bit counters`, `PC table`, `trace-compares`, `stack-depth`) in fuzz/merge/minimize modes. `is_checked` traps strict arithmetic overflows and invalid MIR assumptions in unproved Rattle code even when there is no out-of-bounds memory access.
+  - The C runtime and shims compile with clang **ASan + UBSan** (`-fsanitize=address,undefined -fsanitize-trap=undefined`, plus `-fsanitize=fuzzer-no-link` for libFuzzer modes). Clang UBSan covers only the C runtime and shims, never lowered Rattle MIR directly.
+- **Modes and flags:**
+  - `snek fuzz <crate> <target>` runs bounded coverage-guided fuzzing (`--runs`, `--seed`, `--max-total-time`, `--timeout`, `--rss-limit-mb`, `--max-len`, `--corpus`, `--artifacts`). When neither `--runs` nor `--max-total-time` is given, execution defaults to a 60-second bound; `--rss-limit-mb 0` and `--timeout 0` are refused so fuzzed code always runs with memory and time bounds in a cleared environment.
+  - `--merge <out-dir>` runs libFuzzer `-merge=1` over one or more `--corpus` directories.
+  - `--minimize <crash-file>` runs libFuzzer `-minimize_crash=1` to shrink a crashing input.
+  - `--replay <path>` runs every regular seed file under `<path>` (or a single seed file) in deterministic sorted order with zero libFuzzer nondeterminism, enforcing per-seed timeouts, max seed size, and an RSS watchdog while refusing symlinks and empty directories. Suitable for PR gates.
+  - `--replay <path> --with-rs` replays the exact same sorted seeds through `mir2rs` (compiled with `-Cdebug-assertions=on -Coverflow-checks=on`) for `crates.io` parity.
+  - `--from-mir` loads committed/cached `mir/rpkg.sha256` instead of compiling live unproved Rattle sources.
+  - `--json` emits a structured `schema_version: 1` summary with `verification_tier: "tested"`, explicit instrumentation boundaries, limits, run/seed counts, and artifacts.
+- **Fail-closed target and runtime checks:** `snek fuzz` supports native execution on `linux-x64`, `linux-arm64`, and `mac-arm64`, and refuses unsupported or cross targets (`wasm32`, Windows, Android, iOS, or non-host targets) by name. Missing `libclang_rt.fuzzer` or `libclang_rt.asan` (including in stripped LLVM bundles without `compiler-rt`) fails closed naming the missing runtime rather than silently dropping instrumentation; use `nix develop .#llvm` or put a full LLVM 23 with `compiler-rt` on `PATH`.
+
 ## Programs that others wrote
 
 The third-party benchmark requires x86-64 Linux because Rattle's native backend builds `/verdicts/bench.run` for x86-64.
