@@ -48,27 +48,63 @@ def log(*args):
     print(*args, file=sys.stderr, flush=True)
 
 
-def capture(group, budget):
+def tree(group):
     # Include orphans already adopted by the subreaper. Walk the test tree,
-    # not the host process table. A process or fd may go away as we look.
+    # not the host process table. A process may go away as we look.
     pids = []
     pending = [os.getpid()]
     while pending:
-        pid = pending.pop()
-        for thread in Path(f"/proc/{pid}/task").glob("*"):
+        for thread in Path(f"/proc/{pending.pop()}/task").glob("*"):
             with contextlib.suppress(OSError):
                 for child in map(int, (thread / "children").read_text().split()):
                     if os.getpgid(child) == group:
                         pending.append(child)
                         pids.append(child)
-            if pid != os.getpid():
-                for name in ("wchan", "status"):
-                    with contextlib.suppress(OSError):
-                        log(thread / name, (thread / name).read_text())
-        if pid != os.getpid():
-            for fd in Path(f"/proc/{pid}/fd").glob("*"):
+    return pids
+
+
+def sleeps(pids):
+    for pid in pids:
+        for thread in Path(f"/proc/{pid}/task").glob("*"):
+            with contextlib.suppress(OSError):
+                # The state follows the name, which may have any character.
+                if (thread / "stat").read_text().rpartition(")")[2].split()[0] in "RD":
+                    return False
+    return True
+
+
+def finish(pipe, group, budget):
+    # faulthandler writes a dump in pieces and doesn't say which is the last. Its
+    # thread is runnable until then, also if a busy host runs others first, and
+    # the rest of a stalled tree sleeps. One that spins has no more than the budget.
+    dump = b""
+    deadline = time.monotonic() + budget
+    while time.monotonic() < deadline:
+        # Look at the threads first, so that the pipe has all that they wrote.
+        is_done = sleeps(tree(group))
+        while select.select([pipe], [], [], 0)[0]:
+            piece = pipe.read(1 << 16)
+            if not piece:
+                return dump
+            dump += piece
+            # It may have waited for room in the pipe.
+            is_done = False
+        if is_done:
+            break
+        time.sleep(0.01)
+    return dump
+
+
+def capture(group, budget):
+    pids = tree(group)
+    for pid in pids:
+        for thread in Path(f"/proc/{pid}/task").glob("*"):
+            for name in ("wchan", "status"):
                 with contextlib.suppress(OSError):
-                    log(fd, fd.readlink())
+                    log(thread / name, (thread / name).read_text())
+        for fd in Path(f"/proc/{pid}/fd").glob("*"):
+            with contextlib.suppress(OSError):
+                log(fd, fd.readlink())
 
     # Start at the innermost fork. Never inject the test's sanitizer into gdb.
     gdb = shutil.which("gdb")
@@ -109,6 +145,8 @@ def run(command, env, limit, label):
                 dump = pipe.read(1)
             if not ready or dump:
                 log(label, "timeout", proc.pid)
+                if dump:
+                    dump += finish(pipe, proc.pid, limit / 4)
                 capture(proc.pid, limit / 2)
                 raise TimeoutError(label)
             status = proc.wait(timeout=deadline - time.monotonic())

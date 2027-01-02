@@ -8,6 +8,7 @@ import shutil
 import signal
 import sys
 import tempfile
+import time
 
 import watchdog
 
@@ -27,18 +28,38 @@ def stall():
         signal.pause()
 
 
-if len(sys.argv) > 1:
-    stall()
-else:
+def slow():
+    # A dump whose thread needs the CPU between its pieces, as on a busy host.
+    fd = int(sys.argv[2])
+    os.write(fd, b"Timeout (")
+    until = time.thread_time() + 0.5
+    while time.thread_time() < until:
+        pass
+    os.write(fd, b"the last frame")
+    signal.pause()
+
+
+def supervise(*args):
     with tempfile.TemporaryFile("w+") as output, contextlib.redirect_stderr(output):
         try:
-            watchdog.run([sys.executable, __file__], os.environ, 40, "stall")
+            watchdog.run([sys.executable, __file__, *args], os.environ, 40, "stall")
         except TimeoutError:
             pass
         else:
-            raise AssertionError("accepted a stalled grandchild")
+            raise AssertionError("accepted a stalled process")
         output.seek(0)
-        report = output.read()
+        return output.read()
+
+
+if len(sys.argv) > 2:
+    slow()
+elif len(sys.argv) > 1:
+    stall()
+else:
+    # Killing the tree at the first byte would lose the stacks.
+    report = supervise("slow")
+    assert "Timeout (the last frame" in report, report
+    report = supervise()
     # The watchdog read the first byte of the traceback separately.
     assert "Timeout (" in report and "in hang" in report and "exit -9" in report, report
     # Of three processes. The thread that wrote the dump may still be there, so one can have two.
