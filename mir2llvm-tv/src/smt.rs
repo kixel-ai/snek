@@ -805,6 +805,21 @@ fn pairs(jobs: Option<NonZeroUsize>) -> usize {
         .fold(PAIRS, usize::min)
 }
 
+/// Check validity of a batch of questions without extracting counterexample models.
+/// Returns `Some(true)` if proved, `Some(false)` if refuted, or `None` if undecided/timeout.
+/// Used during loop invariant weakening; every final invariant is still verified by `solve`.
+pub fn check(questions: &[Question], seconds: u64) -> Result<Vec<Option<bool>>, String> {
+    if questions.is_empty() {
+        return Ok(Vec::new());
+    }
+    let texts: Vec<&str> = questions.iter().map(|q| q.text.as_str()).collect();
+    let answers = race(&texts, seconds, &[Solver::Bitwuzla])?;
+    Ok(answers
+        .into_iter()
+        .map(|it| it.map(|(_, proved)| proved))
+        .collect())
+}
+
 /// Answers all of them, each within this time. An explicit job count takes
 /// precedence over the environment, with one solver pair per two jobs.
 pub fn solve(

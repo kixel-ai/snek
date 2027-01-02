@@ -49,6 +49,8 @@ pub fn failed<A>(why: impl Into<String>) -> Step<A> {
 pub enum Value {
     /// A `bool` has one bit.
     Scalar(T),
+    /// A pointer with its explicit MIR provenance.
+    Pointer(T, Option<Provenance>),
     Lanes(Vec<T>),
     /// Any other, by its bytes. Those that belong to no part of it are holes.
     Bytes(Rope),
@@ -104,6 +106,7 @@ pub struct Object {
 pub struct Region {
     pub space: Option<Space>,
     pub address: T,
+    pub provenance: Option<Provenance>,
     pub size: T,
 }
 
@@ -133,10 +136,13 @@ pub struct State {
     /// An integer can recover an origin only if every path exposed that
     /// exact address with the same origin.
     pub exposed_origins: HashMap<T, Option<Provenance>>,
+    /// The same exposed-provenance map on the MIR side, tracked independently
+    /// of LLVM so LLVM cannot substitute another pointer's provenance.
+    pub mir_exposed_origins: HashMap<T, Option<Provenance>>,
     pub locals: Vec<Option<Value>>,
     pub objects: Vec<Object>,
-    /// During learning, objects fully overwritten on this path since each loop header.
-    pub overwritten: HashMap<String, BTreeSet<usize>>,
+    /// During learning, byte ranges `[start, end)` overwritten on every path since each loop header.
+    pub overwritten: HashMap<String, HashMap<usize, Vec<(u64, u64)>>>,
     pub live: Vec<Live>,
     /// Writes of bytes that MIR says nothing of. LLVM may leave them out.
     pub idle: Vec<(T, u64)>,
@@ -240,12 +246,159 @@ pub type Key = (usize, usize);
 /// Object, byte offset and length of a spilled pointer.
 pub type Slot = (usize, u64, u64);
 
+/// Candidate loop-header validity predicate for a tracked pointer slot.
+/// Forms the 6-element distributive lattice over `(active, nonzero)`:
+/// `Always > UnderTagOrNonzero > {UnderTag, Nonzero} > UnderTagNonzero > Never`.
+/// Non-enum slots (`payload = None`) use the sub-lattice `Always > Nonzero > Never`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Validity {
+    #[default]
+    Always,
+    UnderTagOrNonzero,
+    UnderTag,
+    Nonzero,
+    UnderTagNonzero,
+    Never,
+}
+
+impl Validity {
+    /// Greatest lower bound (pointwise conjunction) in the 6-element lattice.
+    /// Every strict weakening moves strictly downward (`Always` -> `Never` in at most 4 steps),
+    /// so monotone weakening terminates in finite passes.
+    pub fn meet(self, other: Self) -> Self {
+        use Validity::*;
+        match (self, other) {
+            (Always, x) | (x, Always) => x,
+            (Never, _) | (_, Never) => Never,
+            (UnderTagOrNonzero, x) | (x, UnderTagOrNonzero) => x,
+            (UnderTag, UnderTag) => UnderTag,
+            (Nonzero, Nonzero) => Nonzero,
+            (UnderTag, Nonzero)
+            | (Nonzero, UnderTag)
+            | (UnderTagNonzero, _)
+            | (_, UnderTagNonzero) => UnderTagNonzero,
+        }
+    }
+
+    /// Project onto the `{Always, Nonzero, Never}` sub-lattice for non-enum slots.
+    pub fn without_payload(self) -> Self {
+        match self {
+            Validity::Always => Validity::Always,
+            Validity::UnderTagOrNonzero | Validity::Nonzero => Validity::Nonzero,
+            Validity::UnderTag | Validity::UnderTagNonzero | Validity::Never => Validity::Never,
+        }
+    }
+}
+
+/// Deferred edge check for loop-invariant weakening when syntactic checks are inconclusive.
+pub struct EdgeCheck {
+    pub label: String,
+    pub slot: Slot,
+    pub has_payload: bool,
+    pub current: Validity,
+    pub always: Result<bool, Question>,
+    pub under_tag: Result<bool, Question>,
+    pub nonzero: Result<bool, Question>,
+    pub under_tag_nonzero: Result<bool, Question>,
+}
+
 #[derive(Default, Clone)]
 pub struct LoopWrites {
+    pub seen: bool,
     pub objects: BTreeSet<usize>,
     pub pointers: BTreeSet<Slot>,
-    pub nullable: BTreeSet<Slot>,
-    pub carried: BTreeSet<usize>,
+    pub invariants: HashMap<Slot, Validity>,
+    /// Byte ranges `[start, end)` per object read before being overwritten in the loop.
+    pub carried: HashMap<usize, Vec<(u64, u64)>>,
+}
+
+impl LoopWrites {
+    pub fn mark_carried(&mut self, index: usize, ranges: Vec<(u64, u64)>) {
+        if ranges.is_empty() {
+            return;
+        }
+        let entry = self.carried.entry(index).or_default();
+        for range in ranges {
+            add_range(entry, range);
+        }
+    }
+
+    pub fn is_carried(&self, (index, at, len): Slot) -> bool {
+        self.carried.get(&index).is_some_and(|ranges| {
+            ranges
+                .iter()
+                .any(|&(start, end)| start < at + len && at < end)
+        })
+    }
+
+    pub fn carried_bytes(&self) -> u64 {
+        self.carried
+            .values()
+            .flatten()
+            .map(|&(start, end)| end - start)
+            .sum()
+    }
+}
+
+/// Insert `[start, end)` into a sorted, disjoint range list.
+pub fn add_range(ranges: &mut Vec<(u64, u64)>, (start, end): (u64, u64)) {
+    if start >= end {
+        return;
+    }
+    ranges.push((start, end));
+    ranges.sort_unstable();
+    let mut merged: Vec<(u64, u64)> = Vec::with_capacity(ranges.len());
+    for (a, b) in ranges.drain(..) {
+        if let Some(last) = merged.last_mut()
+            && a <= last.1
+        {
+            last.1 = last.1.max(b);
+        } else {
+            merged.push((a, b));
+        }
+    }
+    *ranges = merged;
+}
+
+/// Intersect two sorted, disjoint range lists.
+pub fn intersect_ranges(a: &[(u64, u64)], b: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let mut out = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        let start = a[i].0.max(b[j].0);
+        let end = a[i].1.min(b[j].1);
+        if start < end {
+            out.push((start, end));
+        }
+        if a[i].1 < b[j].1 {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    out
+}
+
+/// Return the subranges of `[start, end)` not covered by sorted, disjoint `covered`.
+fn uncovered_ranges((start, end): (u64, u64), covered: &[(u64, u64)]) -> Vec<(u64, u64)> {
+    let mut out = Vec::new();
+    let mut at = start;
+    for &(a, b) in covered {
+        if b <= at {
+            continue;
+        }
+        if a >= end {
+            break;
+        }
+        if a > at {
+            out.push((at, a));
+        }
+        at = at.max(b);
+    }
+    if at < end {
+        out.push((at, end));
+    }
+    out
 }
 
 /// What the passes that learn find. The last checks all that it takes from here.
@@ -274,8 +427,20 @@ impl Notes {
     pub fn pointer_count(&self) -> usize {
         self.loops
             .values()
-            .map(|it| it.pointers.len() + it.nullable.len())
+            .map(|it| {
+                usize::from(it.seen)
+                    + it.objects.len()
+                    + it.pointers.len()
+                    + it.carried_bytes() as usize
+            })
             .sum()
+    }
+
+    /// Restart loop-invariant weakening from `Always` after `pairs` changes.
+    pub fn clear_invariants(&mut self) {
+        for written in self.loops.values_mut() {
+            written.invariants.clear();
+        }
     }
 
     /// Leaves only what the next pass takes from here.
@@ -318,6 +483,10 @@ pub struct Walk<'m, 'p> {
     pub notes: Notes,
     /// The loops around this statement, and the objects that LLVM writes in each.
     pub loops: Vec<String>,
+    /// Non-trivial loop edge checks batched for SMT weakening at the end of a learning pass.
+    pub pending_invariants: Vec<EdgeCheck>,
+    /// Set when a loop back edge syntactically weakens an invariant after its header already ran.
+    pub weakened: bool,
 
     pub environment: Environment,
     pub result: Id,
@@ -344,6 +513,7 @@ impl<'p> Walk<'_, 'p> {
             space,
             regions: Vec::new(),
             exposed_origins: HashMap::new(),
+            mir_exposed_origins: HashMap::new(),
             locals: Vec::new(),
             objects: Vec::new(),
             overwritten: HashMap::new(),
@@ -513,8 +683,9 @@ impl<'p> Walk<'_, 'p> {
             let mut count = a_left.min(b_left);
             match (&a, &b) {
                 (Piece::Hole, _) => {}
-                (Piece::Slice(s, x, i), Piece::Slice(z, y, j)) if s == z && x == y && i == j => {}
-                (Piece::Slice(s, x, i), Piece::Slice(z, y, j)) if s == z && count > 16 => {
+                (Piece::Slice(s, x, i, _), Piece::Slice(z, y, j, _))
+                    if s == z && x == y && i == j => {}
+                (Piece::Slice(s, x, i, _), Piece::Slice(z, y, j, _)) if s == z && count > 16 => {
                     let own = self.m.terms.plus(*x, *i);
                     let other = self.m.terms.plus(*y, *j);
                     self.same(state, own, other, why)?;
@@ -699,14 +870,17 @@ impl<'p> Walk<'_, 'p> {
                 {
                     return failed(format!("an object isn't aligned to {align}"));
                 }
+                let start = *offset as u64;
+                let range = (start, start + size);
                 for (label, overwritten) in &state.overwritten {
-                    if !overwritten.contains(index) {
+                    let covered = overwritten.get(index).map_or(&[][..], Vec::as_slice);
+                    let uncovered = uncovered_ranges(range, covered);
+                    if !uncovered.is_empty() {
                         self.notes
                             .loops
                             .entry(label.clone())
                             .or_default()
-                            .carried
-                            .insert(*index);
+                            .mark_carried(*index, uncovered);
                     }
                 }
                 let bytes = object.bytes.clone();
@@ -765,13 +939,15 @@ impl<'p> Walk<'_, 'p> {
             }
         }
         let mut bytes = object.bytes.clone();
+        let start = *offset as u64;
+        let range = (start, start + new.len());
+        for overwritten in state.overwritten.values_mut() {
+            add_range(overwritten.entry(*index).or_default(), range);
+        }
         if bytes.len() == new.len() {
-            for overwritten in state.overwritten.values_mut() {
-                overwritten.insert(*index);
-            }
             bytes = Rc::new(new);
         } else {
-            Rc::make_mut(&mut bytes).write(&mut self.m.terms, *offset as u64, &new)?;
+            Rc::make_mut(&mut bytes).write(&mut self.m.terms, start, &new)?;
         }
         self.wrote(state, *index, bytes)
     }
@@ -790,9 +966,9 @@ impl<'p> Walk<'_, 'p> {
             for label in &self.loops {
                 let written = self.notes.loops.entry(label.clone()).or_default();
                 written.objects.insert(index);
-                for (at, len, ..) in bytes.pointers() {
+                bytes.collect_pointer_slots(0, &mut |at, len| {
                     written.pointers.insert((index, at, len));
-                }
+                });
             }
         } else if let Some(label) = self.loops.iter().find(|label| {
             self.notes
@@ -822,12 +998,14 @@ impl<'p> Walk<'_, 'p> {
         state: &mut State,
         space: Option<Space>,
         address: T,
+        provenance: Option<Provenance>,
         size: u64,
     ) -> Step<()> {
         let size = self.m.terms.number(size)?;
         let region = Region {
             space,
             address,
+            provenance,
             size,
         };
         if !state.regions.contains(&region) {
@@ -846,37 +1024,54 @@ impl<'p> Walk<'_, 'p> {
         origin: Option<T>,
     ) -> Step<Option<Space>> {
         let (base, offset) = self.m.terms.split_address(address);
-        let origin = origin.map(|it| self.m.terms.split_address(it).0);
         let mut all = state.regions.clone();
         for it in &state.live {
             let size = self.m.terms.number(it.size)?;
+            let provenance = Some(Provenance::new(&mut self.m.terms, it.address));
             all.push(Region {
                 space: None,
                 address: it.address,
+                provenance,
                 size,
             });
         }
         // The last are the likeliest.
         for it in all.iter().rev() {
             let (own, start) = self.m.terms.split_address(it.address);
-            if let Some(origin) = origin {
-                let matches = self.m.terms.origin_matches(it.address, origin, true);
-                if !self.m.terms.is_true(matches) {
-                    continue;
-                }
-            }
             let Some(room) = self.m.terms.known(it.size) else {
                 continue;
             };
             // Addresses wrap around at their own width.
             let inside = i128::from(offset) - i128::from(start);
             let inside = inside as u128 & mask(self.m.terms.word());
-            if own == base && inside + u128::from(size) <= room {
-                if is_write && it.space.is_some() {
-                    return failed("LLVM writes to what never changes");
-                }
-                return Ok(it.space);
+            if own != base || inside + u128::from(size) > room {
+                continue;
             }
+            if let Some(origin) = origin {
+                let Some(mir) = it.provenance else {
+                    continue;
+                };
+                let matches = self.m.terms.origin_matches(mir.origin, origin);
+                let allowed = self.m.terms.and(mir.valid, matches);
+                if !self.m.terms.is_true(allowed) {
+                    if it.space.is_some() && !self.m.terms.is_false(allowed) {
+                        if is_write {
+                            return failed("LLVM writes to what never changes");
+                        }
+                        self.must(state, allowed, &|| {
+                            format!(
+                                "LLVM touches {size} bytes where MIR touches nothing with that provenance"
+                            )
+                        });
+                        return Ok(it.space);
+                    }
+                    continue;
+                }
+            }
+            if is_write && it.space.is_some() {
+                return failed("LLVM writes to what never changes");
+            }
+            return Ok(it.space);
         }
         if self.is_learning {
             return Ok(None);
@@ -889,9 +1084,13 @@ impl<'p> Walk<'_, 'p> {
             let room = self.m.terms.sub(it.size, needed);
             let is_inside = self.m.terms.at_most(false, inside, room);
             let both = self.m.terms.and(fits, is_inside);
-            let matches = match origin {
-                Some(origin) => self.m.terms.origin_matches(it.address, origin, true),
-                None => self.m.terms.bit(true),
+            let matches = match (origin, it.provenance) {
+                (Some(origin), Some(mir)) => {
+                    let same = self.m.terms.origin_matches(mir.origin, origin);
+                    self.m.terms.and(mir.valid, same)
+                }
+                (Some(_), None) => self.m.terms.bit(false),
+                (None, _) => self.m.terms.bit(true),
             };
             let allowed = self.m.terms.and(matches, both);
             goal = self.m.terms.or(goal, allowed);
@@ -1097,9 +1296,9 @@ impl<'r> Cursor<'r> {
         };
         let left = len - self.inside;
         match piece {
-            Piece::Slice(space, address, offset) => (
+            Piece::Slice(space, address, offset, opaque) => (
                 left,
-                Piece::Slice(*space, *address, offset + self.inside as i64),
+                Piece::Slice(*space, *address, offset + self.inside as i64, *opaque),
             ),
             _ => (left, piece.clone()),
         }
