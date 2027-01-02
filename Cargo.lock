@@ -771,6 +771,7 @@ dependencies = [
  "rattle-ir",
  "rattle-lower",
  "serde",
+ "sha2",
  "snek-manifest",
  "tempfile",
  "toml",
@@ -1109,6 +1110,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "zstd",
 ]
 
 [[package]]
@@ -1705,6 +1707,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "snek_cli"
+version = "0.0.0"
+dependencies = [
+ "mir2rs",
+ "record",
+]
+
+[[package]]
 name = "snek_json"
 version = "0.0.0"
 dependencies = [
@@ -1721,6 +1731,17 @@ version = "0.0.0"
 dependencies = [
  "mir2rs",
  "record",
+]
+
+[[package]]
+name = "snek_manifest"
+version = "0.0.0"
+dependencies = [
+ "mir2rs",
+ "record",
+ "snek",
+ "snek-manifest",
+ "toml",
 ]
 
 [[package]]

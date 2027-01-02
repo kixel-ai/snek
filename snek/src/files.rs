@@ -61,13 +61,19 @@ pub fn open_lock(path: impl AsRef<Path>) -> Result<File> {
         .with_context(|| format!("can't open {}", path.display()))
 }
 
-/// A file that this has locked alone, and unlocks before it closes. A process that another thread starts has a copy of each open file
+/// A shared or exclusive file lock, released before the file closes. A process that another thread starts has a copy of each open file
 /// until it runs its program, and closing ours alone would leave the lock to that copy.
 pub struct Held(File);
 
 impl Held {
     pub(crate) fn lock(file: File) -> io::Result<Self> {
         file.lock()?;
+        Ok(Self(file))
+    }
+
+    #[cfg(feature = "rs")]
+    pub(crate) fn shared(file: File) -> io::Result<Self> {
+        file.lock_shared()?;
         Ok(Self(file))
     }
 

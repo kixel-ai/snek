@@ -169,6 +169,7 @@ files = [
   "rattle/snek_moq_c/mir/rpkg.sha256",
   "rattle/snek_moq_py/mir/rpkg.sha256",
   "rattle/spike/**",
+  "rattle/views/**",
   "rattle/wire_simd/**",
 ]
 
@@ -279,7 +280,13 @@ glue = ["c"]
 files = ["rattle/**/mir/**", "rattle/**/snek.toml"]
 
 [manifest-corpus]
-files = ["**/Cargo.toml", "**/snek.toml", "Cargo.toml", "snek.toml"]
+files = [
+  "**/Cargo.toml",
+  "**/snek.toml",
+  "Cargo.toml",
+  "snek.toml",
+  "snek/src/repo/settings.rs",
+]
 
 [crates]
 files = [
