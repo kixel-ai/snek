@@ -90,7 +90,7 @@ fn walks_keep_to_the_share_of_cores() {
         ("CARGO_BUILD_JOBS", "many"),
         ("SNEK_JOBS", ""),
     ] {
-        let why = jobs(&[(name, value)]).unwrap_err();
-        assert!(why.contains(name), "{why}");
+        let why = jobs(&[(name, value)]);
+        assert!(matches!(&why, Err(it) if it.contains(name)), "{why:?}");
     }
 }

@@ -43,10 +43,12 @@ shell = [
 # prove peaked at 15.53 GiB non-reclaimable RSS + swap, excluding reclaimable file page cache as
 # Quest's Linux sampler does; +10% headroom = 17.08 GiB -> 18G; fleet gate profiles over the last
 # 20 runs peaked at 13.99 GiB on azure-x64, 12.99 on fedora, 10.66 on desktop, 9.39 on azure-arm).
-# `crates`, `mir2llvm-tv`, and `mir2llvm-tv-heavy` reserve 21G, 4G, and 7G on the same measure
+# `crates`, `mir2llvm-tv`, and `mir2llvm-tv-heavy` reserve 21G, 7G, and 11G on the same measure
 # (Jan 2, 2027, complete cold runs with empty test and compile caches): `crates` peaked at 18.90 GiB
-# on azure-arm and 15.27 on azure-x64. `mir2llvm-tv` walks as many crates at once as its CPU share
-# allows, so its peak no longer grows with the host: 3.38 GiB for `--fast`, 6.32 for the full sweep.
+# on azure-arm and 15.27 on azure-x64, and the last 20 gates per host at 18.01 on azure-arm, 17.12 on
+# azure-x64, and 15.40 on fedora. `mir2llvm-tv` walks as many crates at once as its CPU share
+# allows, so its peak no longer grows with the host: 5.99 GiB for `--fast`, 9.30 for the full sweep
+# (azure-arm, with the pointer bases of #1004).
 
 # Each concurrent Cargo build owns its target directory, including its intermediates.
 # Fetch needs the FFI generator but no Rust translator. Keep it and its consumers independent of mir2rs.
@@ -1339,7 +1341,7 @@ nix/with-llvm.sh cargo test -p mir2llvm --test web
 [tests.mir2llvm-tv]
 tier = "gate"
 cpus = 12
-memory = "4G"
+memory = "7G"
 paths = [
   "ffi/api.json",
   "ffi/library.toml",
@@ -1610,7 +1612,7 @@ nix develop .#tv --command bash -ec 'cargo test -p mir2llvm-tv && "$CARGO_TARGET
 [tests.mir2llvm-tv-heavy]
 tier = "nightly"
 cpus = 10
-memory = "7G"
+memory = "11G"
 paths = [
   "ffi/api.json",
   "ffi/library.toml",
