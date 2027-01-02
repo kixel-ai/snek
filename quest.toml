@@ -1047,6 +1047,7 @@ paths = [
   "flake.lock",
   "flake.nix",
   "mir2rs-rt/src/**",
+  "mir2rs/build.rs",
   "mir2rs/src/**",
   "nix/shells/default.nix",
   "nix/shells/llvm.nix",
