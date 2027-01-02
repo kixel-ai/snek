@@ -165,8 +165,8 @@ impl Package {
         Self::decode(parse(json)?)
     }
 
-    fn decode(mut whole: Whole<'_>) -> Result<Package> {
-        let interface = whole.checked_interface()?;
+    fn decode(whole: Whole<'_>) -> Result<Package> {
+        let interface = checked_interface(whole.interface, whole.targets)?;
         Ok(Package {
             program: decode::program(&whole.program, whole.provenance)?,
             interface,
@@ -174,20 +174,21 @@ impl Package {
     }
 }
 
-impl Whole<'_> {
-    fn checked_interface(&mut self) -> Result<Interface> {
-        for (path, it) in &self.interface.types {
-            if it.variances.len() != it.lifetimes.len() {
-                return Err(format!(
-                    "this package is damaged: {path} has {} variances for {} lifetimes",
-                    it.variances.len(),
-                    it.lifetimes.len()
-                ));
-            }
+fn checked_interface(
+    mut interface: Interface,
+    targets: BTreeMap<String, Vec<String>>,
+) -> Result<Interface> {
+    for (path, it) in &interface.types {
+        if it.variances.len() != it.lifetimes.len() {
+            return Err(format!(
+                "this package is damaged: {path} has {} variances for {} lifetimes",
+                it.variances.len(),
+                it.lifetimes.len()
+            ));
         }
-        self.interface.targets = std::mem::take(&mut self.targets);
-        Ok(std::mem::take(&mut self.interface))
     }
+    interface.targets = targets;
+    Ok(interface)
 }
 
 /// Reads only what `mirtext program` wrote. Full packages require [`Package::read`].
@@ -235,20 +236,12 @@ pub fn compare_joined(
     {
         return Err(format!("the verdict lacks entry {entry}"));
     }
-    let header: Version = parse(package)?;
-    let (items, provenance, interface) = if header.interface.is_some() {
-        let mut it: Whole = parse(package)?;
-        let interface = it.checked_interface()?;
-        (it.program, it.provenance, Some(interface))
-    } else {
-        let it: Bare = parse(package)?;
-        (it.program, it.provenance, None)
-    };
-    if provenance != joined.provenance {
+    let pkg = any_package(package)?;
+    if pkg.provenance != joined.provenance {
         return Err("the hosted package must come from the unproved join".into());
     }
     let mut packed = std::collections::HashMap::new();
-    for item in &items {
+    for item in &pkg.program {
         if packed.insert(item.key(), item).is_some() {
             return Err(format!(
                 "duplicate item in hosted package: {:?}",
@@ -264,37 +257,49 @@ pub fn compare_joined(
             ));
         }
     }
-    Ok((decode::program(&items, proven.provenance)?, interface))
+    Ok((
+        decode::program(&pkg.program, proven.provenance)?,
+        pkg.interface,
+    ))
 }
 
-fn items(json: &[u8]) -> Result<(Vec<wire::Item<'_>>, Provenance)> {
-    let header: Version = parse(json)?;
-    if header.interface.is_some() {
-        let it: Whole = parse(json)?;
-        Ok((it.program, it.provenance))
-    } else {
-        let it: Bare = parse(json)?;
-        Ok((it.program, it.provenance))
+/// Read either shape once, with the same checks for display and for the hosted witness.
+fn any_package(json: &[u8]) -> Result<AnyPackage<'_>> {
+    let mut pkg: AnyPackage = parse(json)?;
+    pkg.provenance.validate()?;
+    if let Some(interface) = pkg.interface.take() {
+        let targets = pkg
+            .targets
+            .take()
+            .ok_or("this isn't a package of `mirtext`: missing field `targets`")?;
+        pkg.interface = Some(checked_interface(interface, targets)?);
+    } else if pkg.targets.is_some() {
+        return Err("this isn't a package of `mirtext`: unknown field `targets`".into());
+    } else if pkg.metadata.is_some() {
+        return Err("this isn't a package of `mirtext`: unknown field `metadata`".into());
     }
+    Ok(pkg)
 }
 
 /// The text of the MIR in either, as [`crate::parse`] reads it. With `functions`, it is only that of
 /// these, and of the types that they name.
 pub fn text(json: &[u8], functions: &[String]) -> Result<String> {
-    let (items, provenance) = items(json)?;
-    provenance.validate()?;
+    let pkg = any_package(json)?;
     if functions.is_empty() {
-        Ok(text::all(&items))
+        Ok(text::all(&pkg.program))
     } else {
-        text::some(&items, functions)
+        text::some(&pkg.program, functions)
     }
+}
+
+trait HasVersion {
+    fn schema_version(&self) -> u32;
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Whole<'a> {
-    #[serde(rename = "schema_version")]
-    _version: u32,
+    schema_version: u32,
     provenance: Provenance,
     #[serde(borrow)]
     program: Vec<wire::Item<'a>>,
@@ -304,36 +309,86 @@ struct Whole<'a> {
     _metadata: Metadata,
 }
 
+impl HasVersion for Whole<'_> {
+    fn schema_version(&self) -> u32 {
+        self.schema_version
+    }
+}
+
 /// What only helps a reader of diagnostics, by names that this needn't know. No safety may rest on it.
 type Metadata = BTreeMap<String, IgnoredAny>;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Bare<'a> {
-    #[serde(rename = "schema_version")]
-    _version: u32,
+    schema_version: u32,
     provenance: Provenance,
     #[serde(borrow)]
     program: Vec<wire::Item<'a>>,
 }
 
+impl HasVersion for Bare<'_> {
+    fn schema_version(&self) -> u32 {
+        self.schema_version
+    }
+}
+
+/// Deserializes a field that may be omitted, while still rejecting explicit JSON `null`.
+fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    from: D,
+) -> std::result::Result<Option<T>, D::Error> {
+    T::deserialize(from).map(Some)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AnyPackage<'a> {
+    schema_version: u32,
+    provenance: Provenance,
+    #[serde(borrow)]
+    program: Vec<wire::Item<'a>>,
+    #[serde(default, deserialize_with = "present")]
+    interface: Option<Interface>,
+    #[serde(default, deserialize_with = "present")]
+    targets: Option<BTreeMap<String, Vec<String>>>,
+    #[serde(default, deserialize_with = "present")]
+    metadata: Option<Metadata>,
+}
+
+impl HasVersion for AnyPackage<'_> {
+    fn schema_version(&self) -> u32 {
+        self.schema_version
+    }
+}
+
 #[derive(Deserialize)]
 struct Version {
     schema_version: u32,
-    interface: Option<IgnoredAny>,
 }
 
-fn parse<'a, T: Deserialize<'a>>(json: &'a [u8]) -> Result<T> {
+fn wrong_version(version: u32) -> String {
+    format!("this package has the schema version {version}, and this only reads {SCHEMA_VERSION}")
+}
+
+fn parse<'a, T: Deserialize<'a> + HasVersion>(json: &'a [u8]) -> Result<T> {
     let damaged = |it: serde_json::Error| format!("this isn't a package of `mirtext`: {it}");
-    // The version comes first, as nothing else says what the rest means.
-    let version: Version = deserialize(json).map_err(damaged)?;
-    if version.schema_version != SCHEMA_VERSION {
-        return Err(format!(
-            "this package has the schema version {}, and this only reads {SCHEMA_VERSION}",
-            version.schema_version
-        ));
+    match deserialize::<T>(json) {
+        Ok(value) => {
+            if value.schema_version() != SCHEMA_VERSION {
+                return Err(wrong_version(value.schema_version()));
+            }
+            Ok(value)
+        }
+        Err(error) => {
+            // Only on failure: check the header alone so a missing or mismatched `schema_version`
+            // reports the exact version diagnostic ahead of any structural mismatch.
+            let version: Version = deserialize(json).map_err(damaged)?;
+            if version.schema_version != SCHEMA_VERSION {
+                return Err(wrong_version(version.schema_version));
+            }
+            Err(damaged(error))
+        }
     }
-    deserialize(json).map_err(damaged)
 }
 
 fn deserialize<'a, T: Deserialize<'a>>(json: &'a [u8]) -> serde_json::Result<T> {

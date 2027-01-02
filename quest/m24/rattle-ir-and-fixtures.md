@@ -27,11 +27,9 @@ Implementation steps:
      - Benchmark `rattle_ir` parsing the 160 MB `compiler/cli/rattle` package JSON against Rust `rattle-ir`'s recorded 1.21s baseline ([`quest/m19/README.md`](/quest/m19/README.md#plan)) and fix any algorithmic regression before landing.
      - Run `just fix`, `just docs`, and `nix develop --command quest gate just ci`.
 
-## Required
-
-- [Prove termination (#![total]), add TOML limits/spans, and tighten JSON escapes in snek_json and snek_toml](/quest/m24/harden-snek-json-and-toml.md) - hardens `rattle/snek_json` (`#![total]`, compact escapes, native throughput baseline) before Wave 2 builds on it
 ## Related
 
+- [PR #1015](https://github.com/kixel-ai/snek/pull/1015) - hardened `rattle/snek_json` (`#![total]`, compact escapes, native throughput baseline) ahead of Wave 2
 - [Port rattle-lower to proven native Rattle](/quest/m24/rattle-lower.md) - primary downstream consumer of `rattle/rattle_ir`
 
 ## Hosts
