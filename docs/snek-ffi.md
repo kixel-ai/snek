@@ -250,7 +250,8 @@ For external SDK libraries, including `dylib=NAME` or an explicitly unbundled ar
 ```bash
 snek ffi pack slab                                    # all seven, for every target, in .tmp/ffi-pack/slab/VERSION
 snek ffi pack slab --lang python,go --target mac-arm64 # while developing. Each package says which targets it has
-snek ffi pack slab --lang web                         # the npm package of what `snek js` writes
+snek ffi pack slab --lang web                         # the npm package of what `snek js` writes (`-O3` default)
+snek ffi pack slab --lang web --size                  # opt-in `-Oz` web package (`--size` is web-only)
 snek ffi pack slab --lang kotlin --maven-group dev.moq # override the Maven group
 just ffi-release slab                                  # pack it in two new checkouts, and compare the bytes
 just ffi-release-consume                               # install those of `moq_wire`, and make the recorded calls
@@ -258,7 +259,7 @@ just ffi-release-consume                               # install those of `moq_w
 
 Put Git on `PATH`. `snek` gets [LLVM 23 and Binaryen 133](proving.md#llvm-and-binaryen) if `PATH` lacks a program that these targets need. All builds use `clang` (or `MIR2LLVM_CLANG`), `opt`, `llvm-link` and `llc`. Native builds also use `llvm-ar`, `llvm-nm` and the target linker (`ld.lld`, `ld64.lld` or `lld-link`). Windows also needs `llvm-dlltool`, and `llvm-readobj` to check what each DLL exports, for every language that ships one. [Drivers](#foreign-drivers) also need `llvm-objcopy`, except on Windows, and `llvm-readobj` for Linux wheels, besides the SDK and Cargo, which `snek` never gets. Web builds use `wasm-ld` and Binaryen 133's `wasm-opt`.
 
-For Kotlin, provide a JDK (`javac`, `jar`) and `kotlinc`. The packer looks for `kotlin-stdlib.jar` in the compiler installation's `lib/`, or takes its path from `KOTLIN_STDLIB`. A library with a poll pair also needs `kotlinx-coroutines-core-jvm.jar`, from there or from `COROUTINES`. The JAR's POM uses Maven group `ai.kixel` by default. Set `maven_group = "dev.moq"` in `[release.ffi.NAME]` in the root `snek.toml` to change it for one library. The command-line option takes precedence.
+For Kotlin, provide `kotlinc` (with a Java runtime to run it). The packer looks for `kotlin-stdlib.jar` in the compiler installation's `lib/`, or takes its path from `KOTLIN_STDLIB`. A library with a poll pair or `async-functions` also needs `kotlinx-coroutines-core-jvm.jar`, from there or from `COROUTINES`. The JAR's POM uses Maven group `ai.kixel` by default. Set `maven_group = "dev.moq"` in `[release.ffi.NAME]` in the root `snek.toml` to change it for one library. The command-line option takes precedence.
 
 | Language | Package | Targets |
 |---|---|---|
@@ -268,7 +269,7 @@ For Kotlin, provide a JDK (`javac`, `jar`) and `kotlinc`. The packer looks for `
 | C and C++ | An archive each, with files for CMake and `pkg-config` | All ten of `snek c` |
 | Go | A module that links the static library in it | Linux, macOS and Windows |
 | Node | The npm package `NAME` | Linux, macOS and Android. Windows needs a list of Node-API's exports, which `snek c` doesn't write |
-| The web, by `--lang web` | The npm package `NAME-web`, of what `snek js` writes | Any with WebAssembly |
+| The web, by `--lang web` | The npm package `NAME-web`, of what `snek js` writes (`-O3` default; add `--size` for `-Oz`, web-only) | Any with WebAssembly |
 
 - **What each says of itself:** a `snek-ffi.json` has the version, the commit, the hash of each crate's MIR, the foreign contracts that its proof assumes, the commit of Rattle that proved it, the targets, and the hash of each file.
 - **What it refuses:** a checkout with changes, a crate without committed MIR, bindings of other MIR, and a library that isn't the one it built of this commit and MIR. For C, C++, Go and Swift, it also refuses a library that lacks a function of the header.

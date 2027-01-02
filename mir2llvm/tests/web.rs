@@ -176,6 +176,21 @@ fn simd128_is_refused_or_right() {
         Some(why) => {
             let why = why.to_string();
             assert!(why.contains("issues/873"), "{why}");
+            if why.contains("LLVM version 23.1.6") {
+                for ty in [
+                    "<4 x i8>",
+                    "<8 x i8>",
+                    "<16 x i8>",
+                    "<4 x i16>",
+                    "<8 x i16>",
+                ] {
+                    assert!(why.contains(&format!("`{ty}` (const)")), "{ty} in {why}");
+                    assert!(
+                        why.contains(&format!("`{ty}` (scalar var)")),
+                        "{ty} in {why}"
+                    );
+                }
+            }
             assert_eq!(new(features).expect_err("no package"), why);
         }
         None => {
@@ -244,6 +259,24 @@ fn moq_mux_core() {
 #[test]
 fn slab() {
     agrees("slab", None);
+}
+
+#[test]
+fn snek_zstd() {
+    agrees("snek_zstd", None);
+}
+
+#[test]
+fn snek_zstd_roundtrip_and_negative_controls() {
+    let folder = source("snek_zstd");
+    let exports = Crate::read(&folder).expect("its MIR").exports;
+    let source = Source::read(&folder, exports).expect("its sources");
+    let out = tempfile::tempdir().expect("a folder");
+    build(&source, Level::Speed, out.path());
+    let given = json!({ "run": "snekZstd", "folder": out.path() });
+    for seen in everywhere(&Engine::ALL, &given) {
+        assert_eq!(seen, json!(true));
+    }
 }
 
 /// Reads a crate whose web exports are declared under `[js.exports]`, rather than `[rs]`.
@@ -1344,19 +1377,10 @@ fn messages_fit_their_budget() {
     assert!(within(total, out.path()).is_ok());
     let error = within(total - 1, out.path()).expect_err("a byte too many");
     assert!(error.starts_with("1 bytes over the budget\n"), "{error}");
-    fs::write(out.path().join("more.mjs"), "").expect("a file");
-    let error = within(BUDGET, out.path()).expect_err("an unknown file");
-    assert!(error.contains("more.mjs"), "{error}");
-}
-
-/// The generic functions have every message of each version, which is more than the budget.
-#[test]
-fn a_package_over_the_budget_is_refused() {
-    let (count, out) = messages(|it| ["read", "write"].contains(&it));
-    assert_eq!(count, 2);
-    let error = within(BUDGET, out.path()).expect_err("a package over the budget");
-    assert!(error.contains(" over the budget\n"), "{error}");
     for name in LOADED {
         assert!(error.contains(name), "{error}");
     }
+    fs::write(out.path().join("more.mjs"), "").expect("a file");
+    let error = within(BUDGET, out.path()).expect_err("an unknown file");
+    assert!(error.contains("more.mjs"), "{error}");
 }

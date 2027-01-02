@@ -129,6 +129,8 @@ pub struct Module<'p> {
     /// Where the walk through this item is, and the goals that it left so far.
     pub here: Here<'p>,
     pub obligations: Vec<Obligation>,
+    /// Cached `question.text -> proved` results for loop-invariant weakening.
+    pub learning_cache: HashMap<String, bool>,
     binding: Option<(&'p mir2llvm::Binding, &'p rattle_ir::interface::Interface)>,
     tables_space: Space,
 }
@@ -155,6 +157,7 @@ impl<'p> Module<'p> {
             pointer_calls: BTreeSet::new(),
             here: Here::default(),
             obligations: Vec::new(),
+            learning_cache: HashMap::new(),
             binding: None,
             tables_space,
             values: HashMap::new(),
@@ -703,16 +706,14 @@ impl<'p> Module<'p> {
                 .first()
                 .filter(|it| it.ty == Type_::Pointer && !it.noalias);
             let first = first.ok_or_else(|| Stop::Failed("no parameter for a table".into()))?;
-            walk.registers[first.register] = Some(Reg::Pointer(
-                table,
-                Some(Provenance::new(&mut walk.m.terms, table)),
-            ));
+            let table_prov = Some(Provenance::new(&mut walk.m.terms, table));
+            walk.registers[first.register] = Some(Reg::Pointer(table, table_prov));
             let mut values = Vec::new();
             for &ty in &types {
                 values.push((walk.any_value(&mut state, ty, "an argument".into())?, ty));
             }
             walk.passes(&mut state, &values, result, 1)?;
-            let number = walk.table_field(&mut state, table, 0, 4)?;
+            let number = walk.table_field(&mut state, table, table_prov, 0, 4)?;
             let line = walk.next(&mut state)?;
             let Instruction::Switch((ty, own), other, cases) = &line.does else {
                 return failed("a function for a `dyn` has no switch");
@@ -737,7 +738,10 @@ impl<'p> Module<'p> {
                         let symbol = Symbol::Function(path, all);
                         walk.m.points_to(&symbol);
                         let it = walk.symbol(symbol);
-                        Rope::term(&walk.m.terms, it)
+                        let prov = Some(Provenance::new(&mut walk.m.terms, it));
+                        let mut rope = Rope::new();
+                        rope.push_pointer(&walk.m.terms, it, prov);
+                        rope
                     }
                     Purpose::Call(index, more, ..) => {
                         let (path, all) = walk.m.types.method(witness, trait_name, *index, more)?;
@@ -1008,11 +1012,16 @@ impl<'p> Module<'p> {
             for &ty in &types {
                 if let Some((own, extension)) = walk.m.by_value(ty) {
                     let value = walk.any_value(&mut state, ty, "an argument".into())?;
-                    let Value::Scalar(it) = value else {
-                        return Err("a number of C's that isn't one".into());
+                    let (it, prov) = match value {
+                        Value::Scalar(it) => (it, None),
+                        Value::Pointer(it, prov) => (it, prov),
+                        _ => return Err("a number of C's that isn't one".into()),
                     };
                     walk.registers[next(&own, extension)?] = Some(if own == Type_::Pointer {
-                        Reg::Pointer(it, Some(Provenance::new(&mut walk.m.terms, it)))
+                        Reg::Pointer(
+                            it,
+                            prov.or_else(|| Some(Provenance::new(&mut walk.m.terms, it))),
+                        )
                     } else {
                         Reg::Term(it)
                     });
@@ -1021,12 +1030,11 @@ impl<'p> Module<'p> {
                 }
                 // C passes the address of any other value.
                 let pointer = walk.m.terms.any_word();
-                walk.registers[next(&Type_::Pointer, None)?] = Some(Reg::Pointer(
-                    pointer,
-                    Some(Provenance::new(&mut walk.m.terms, pointer)),
-                ));
+                let prov = Some(Provenance::new(&mut walk.m.terms, pointer));
+                walk.registers[next(&Type_::Pointer, None)?] = Some(Reg::Pointer(pointer, prov));
                 let place = Address {
                     pointer,
+                    provenance: prov,
                     ty,
                     is_unaligned: false,
                 };
@@ -1042,7 +1050,7 @@ impl<'p> Module<'p> {
             match (&line.does, has_value) {
                 (Instruction::Return(Some((ty, own))), Some((expected, _))) if *ty == expected => {
                     let it = walk.operand(&state, ty, own)?;
-                    let Value::Scalar(value) = value else {
+                    let (Value::Scalar(value) | Value::Pointer(value, _)) = value else {
                         return Err("a number of C's that isn't one".into());
                     };
                     let (Reg::Term(it) | Reg::Pointer(it, _)) = it else {
@@ -1121,7 +1129,7 @@ impl<'p> Module<'p> {
         let mut values = Vec::new();
         for &ty in &types {
             let value = walk.any_value(&mut state, ty, "an argument".into())?;
-            if let Value::Scalar(it) = value {
+            if let Value::Scalar(it) | Value::Pointer(it, _) = value {
                 walk.mark(&mut state, it);
             }
             values.push((value, ty));
@@ -1129,7 +1137,7 @@ impl<'p> Module<'p> {
         walk.passes(&mut state, &values, result, 0)?;
         let mut words = Vec::new();
         for (it, _) in &values[1..] {
-            let Value::Scalar(it) = it else {
+            let (Value::Scalar(it) | Value::Pointer(it, _)) = it else {
                 return Err("the allocator takes more than numbers".into());
             };
             words.push(*it);

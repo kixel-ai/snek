@@ -2,7 +2,7 @@
 
 ## Goal
 
-Eliminate the structural bottlenecks in [`mir2llvm-tv`](/mir2llvm-tv) that currently split validation into `--fast` vs `mir2llvm-tv-heavy` (`10 CPUs`, `31 GiB`) and drove nightly demotion — scaling SMT solving to host hardware limits, removing $O(G \cdot F \cdot |\text{DAG}|)$ goal-extraction blowup, and removing 2–6× redundant `.rpkg.zst` loads per crate — so full `--all-targets` SMT validation runs fast enough to return to blocking `tier = "gate"` and retire `--fast`.
+Eliminate the structural bottlenecks in [`mir2llvm-tv`](/mir2llvm-tv) that currently split validation into `--fast` vs `mir2llvm-tv-heavy` (`10 CPUs`, `7 GiB`) and drove nightly demotion — scaling SMT solving to host hardware limits, removing $O(G \cdot F \cdot |\text{DAG}|)$ goal-extraction blowup, and removing 2–6× redundant `.rpkg.zst` loads per crate — so full `--all-targets` SMT validation runs fast enough to return to blocking `tier = "gate"` and retire `--fast`.
 
 Non-goals: weakening SMT soundness, dropping `Bitwuzla` or `Z3` dual-solver racing, changing SMT-LIB2 semantics, skipping negative controls (`mir2llvm-tv/tests/controls.rs`), or conflating pre-`opt` SMT validation with post-`opt` LLVM verification.
 

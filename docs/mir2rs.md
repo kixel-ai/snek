@@ -195,7 +195,7 @@ fn "spike::impl-Rect::width"(_0: non_null) -> u32 {
 - **Generics**: one instance for each use, so `Vec`, `Box`, closures and traits work. Instances with the same representation and operations [can share code](#size).
 - **wasm32 with `+simd128`** requires a passing [rustc probe](../mir2rs-rt/src/wasm.rs). LLVM 23 in rustc 1.100.1 can [miscompile unsigned right shifts](https://github.com/kixel-ai/snek/issues/887) of `u8` or `u16` when it vectorizes ordinary loops. Even `--cfg mir2rs_scalar` leaves that optimization enabled. Generated Rust and the runtime refuse to compile unless every probe vectorizes and the shifts have zero-extended operands. Drop `+simd128` or upgrade rustc. This [test](../mir2rs/tests/wasm.rs) is independent of [the check on `llc`](mir2llvm.md#for-the-web).
 - **Platforms** include 32-bit and 64-bit Rust targets of either byte order, subject to the [layout checks](#target-layouts). ARM64 uses NEON only on little-endian targets.
-- **Rust**: 1.91 or newer, and a crate that has the Rust declares none of our `cfg`s. A [test](../mir2rs/tests/lints.rs) runs Clippy on such crates and denies all warnings.
+- **Rust**: 1.91 or newer. A standalone crate copies [`snek/tests/consumer/build.rs`](../snek/tests/consumer/build.rs) (see [crates.io packaging](proving.md#a-proven-crate-on-cratesio)), which calls `check_wasm()` and declares `mir2rs_wasm_simd128_lshr_ok`, `mir2rs_scalar` and `mir2rs_test_sets`. A [test](../mir2rs/tests/lints.rs) runs Clippy on such crates and denies all warnings.
 - **Futexes**: Rattle's locks sleep by Linux's own on x86-64 and little-endian ARM64 and ARM, where our tests ran. Elsewhere, and in Miri, 64 condition variables of `std` stand in for them, so a wake may reach threads that wait for another address.
 - **Hints**: `#[inline]`, `#[cold]` and `select_unpredictable`, as the Rattle source has them. A crate that Cargo builds [for size](#size) has `#[inline]` for `#[inline(always)]`.
 
@@ -260,7 +260,7 @@ A `BTreeMap` still has code of its own for each size of key and value. Checking 
 | A function that gives `&T` of a public struct or enum, or takes a deep shared `&T` of a struct | The same if both [lay it out in one way](#one-layout), and otherwise [a view](#borrowed-views), `TRef<'_>`, with no copy. A deep shared struct input takes `TRef<'_>` too. A `&mut T` of the latter is refused |
 | A public `enum` | [A Rust enum](#enums-and-buffers) with the same variants, whose data can be anything in this table but a callback or a reference to one type, number or array. One with an invariant is refused |
 | `Vec<T>`, `String`, `&mut Vec<T>`, `&mut String` | [The same](#enums-and-buffers), with no copy if both lay out a `T` in one way |
-| `&Option<T>` | [The same](#what-lasts-for-one-call), if MIR can read each `Vec` in it where Rust has it. There is no `&mut Option<T>` |
+| `&Option<T>`, `&mut Option<T>` | [The same](#what-lasts-for-one-call), if MIR can read each `Vec` in it where Rust has it. A `&mut Option<T>` moves the value to MIR for the call and writes the updated value back on every return path |
 | `&mut (dyn FnMut + Unconditional)`, `&(dyn Fn + Unconditional)` | `&mut dyn FnMut`, `&dyn Fn`. If the callback panics, the process aborts, since Rattle can't unwind. It can take and give any type here by value, but no reference to one type, number or array. A function that could keep it is refused |
 | A public struct with `Drop`, its methods, and `&T` and `&mut T` of it | [The same](#owned-types), with private fields |
 | A `Copy` struct of plain numbers and `bool`s that `zeroed` names | Also [`zeroed_box` and `zeroed_vec`](#large-values-of-zeros), which make it in place on the heap |
@@ -303,10 +303,10 @@ out.clear();                                      // and not from `out`
 ```
 
 - **MIR has a value of its own in place of what Rust lays out in its own way**: what a `&mut` parameter to a `Vec`, a `String` or a struct or enum without [one layout](#one-layout) leads to, and a shallow `&` to one. That moves a few words and copies no block. It is gone after the call. A deep shared `&T` uses a borrowed view, which keeps MIR's value in place.
-- **A shared `&Option<T>` gets a value for the call** when `T` can be converted as one value, and that value is gone after the call too. A shared `&Option<Vec<T>>` whose elements each need conversion is refused by name, as is a `&mut` to that `Vec`.
+- **A `&Option<T>` or `&mut Option<T>` gets a value for the call** when `T` can cross without per-element vector conversion, and that value is gone after the call too. A `&mut Option<T>` moves the caller's value into MIR and writes the updated `Option<T>` back on every return path (`None`↔`Some`, in-place updates, early returns, and opaque `Drop` handles, since MIR cannot unwind). A `&Option<Vec<T>>` or `&mut Option<Vec<T>>` whose elements each need conversion is refused by name, as is a `&mut` to that `Vec`.
 - **So such a reference can't have a lifetime with a name**, `'static` included, by which a receiver or another argument could keep it. Leave the lifetime out.
 - **A result beside one may borrow from another argument**, as in `receive<'a>(&mut self, data: &'a [u8], out: &mut Vec<u8>) -> Result<Event<'a>, Short>`. Each of its lifetimes needs a name, also that of a type such as `Event`, which has to be one of an argument that MIR has as Rust does, and of no argument that it has only for the call. Otherwise the function is refused.
-- **Refused, by name:** a deep shared `&Enum` input, a reference to something that could change behind it, a shared `&Option<Vec<T>>` whose elements each need conversion, and a `&mut` whose `Vec` elements would each need conversion. Keep it in an owned type of the crate, which can lend [a view](#borrowed-views).
+- **Refused, by name:** a deep shared `&Enum` input, a shared reference to something that could change behind it (including `&Option<T>` of an opaque non-`Copy` type), a `&Option<Vec<T>>` or `&mut Option<Vec<T>>` whose elements each need conversion, and a `&mut` whose `Vec` elements would each need conversion. Keep it in an owned type of the crate, which can lend [a view](#borrowed-views).
 
 ### Numbers and arrays by reference
 
@@ -432,7 +432,7 @@ boundary::price(weight);
 ```
 
 - **The crate that declares a type says what it is**: its fields, its docs, and whether it has an invariant or a destructor.
-- **It is one type in each generated crate that uses it.** Two generated crates each have their own, which Rust doesn't mix. [A library of several crates](snek-ffi.md#a-library-of-several-crates) is one generated crate, so there they share it.
+- **It is one type in each generated crate that uses it.** Two generated crates each have their own, which Rust doesn't mix. [A library of several crates](snek-ffi.md#a-library-of-several-crates) is one generated crate, so there they share it, and [`snek rs materialize` / `verify-package`](proving.md#a-proven-crate-on-cratesio) package a `library.toml` folder into one offline-verifiable Rust crate.
 - **An alias stands for the type behind it**, as Rattle's compiler resolves it, also if it takes arguments: `Result<Route>` of [`aliases.rt`](../rattle/boundary/src/aliases.rt) is a `Result<Route, (u16, bool)>` in Rust. So does a callback that takes one. What we refuse of a type, we refuse behind an alias too, by its own name: `Raw` there is a `*const u8`.
 - **Refused, by name:** a type of a crate that a [stand-in](#stand-ins) replaces, one with generic arguments, one that its crate doesn't make public, and two types with one name in one module of a generated crate, unless [`[rs.types]`](#types-of-one-name) gives them others.
 
