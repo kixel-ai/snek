@@ -627,8 +627,13 @@ fn publish_artifact_bytes(artifacts_dir: &Path, name: &str, bytes: &[u8]) -> Res
     tmp.write_all(bytes)?;
     tmp.as_file().sync_all()?;
     let dest = artifacts_dir.join(name);
-    tmp.persist(&dest)
-        .map_err(|err| anyhow!("cannot publish artifact `{}`: {}", dest.display(), err.error))?;
+    tmp.persist(&dest).map_err(|err| {
+        anyhow!(
+            "cannot publish artifact `{}`: {}",
+            dest.display(),
+            err.error
+        )
+    })?;
     Ok(dest)
 }
 
@@ -866,9 +871,9 @@ pub fn run(cli: Fuzz) -> Result<ExitCode> {
                 None
             } else {
                 match replay_status {
-                    ReplayStatus::Running(idx) => {
-                        usize::try_from(idx).ok().and_then(|i| seeds.get(i).cloned())
-                    }
+                    ReplayStatus::Running(idx) => usize::try_from(idx)
+                        .ok()
+                        .and_then(|i| seeds.get(i).cloned()),
                     ReplayStatus::NotStarted | ReplayStatus::Done(_) => None,
                 }
             };
@@ -879,9 +884,7 @@ pub fn run(cli: Fuzz) -> Result<ExitCode> {
             };
 
             let mut saved_artifacts = Vec::new();
-            if !native_passed
-                && let Some(seed_path) = &native_failing_path
-            {
+            if !native_passed && let Some(seed_path) = &native_failing_path {
                 let saved = publish_seed_artifact(&artifacts_dir, "replay-crash", seed_path)?;
                 saved_artifacts.push(saved.display().to_string());
             }
@@ -933,8 +936,11 @@ pub fn run(cli: Fuzz) -> Result<ExitCode> {
                         if let Some(seed_path) = &rs_out.failing_seed
                             && native_failing_path.as_ref() != Some(seed_path)
                         {
-                            let saved =
-                                publish_seed_artifact(&artifacts_dir, "replay-rs-crash", seed_path)?;
+                            let saved = publish_seed_artifact(
+                                &artifacts_dir,
+                                "replay-rs-crash",
+                                seed_path,
+                            )?;
                             saved_artifacts.push(saved.display().to_string());
                         }
                     }

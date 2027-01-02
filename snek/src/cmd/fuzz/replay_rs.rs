@@ -345,9 +345,9 @@ pub(super) fn run_rs_replay(
         None
     } else {
         match status {
-            ReplayStatus::Running(idx) => {
-                usize::try_from(idx).ok().and_then(|i| seeds.get(i).cloned())
-            }
+            ReplayStatus::Running(idx) => usize::try_from(idx)
+                .ok()
+                .and_then(|i| seeds.get(i).cloned()),
             ReplayStatus::NotStarted | ReplayStatus::Done(_) => None,
         }
     };
