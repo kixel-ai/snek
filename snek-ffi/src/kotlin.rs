@@ -33,23 +33,41 @@ pub fn crossing(library: &Library, names: &Names) -> Result<Files> {
 #[derive(Clone, Copy)]
 pub struct Kotlin<'a>(pub &'a Abi<'a>);
 
-// Keep Kotlin keywords usable and avoid shadowing Frame properties/methods or async locals.
-fn parameter(name: &str) -> String {
-    let name = match name.trim_end_matches('_') {
+/// Bare Kotlin identifier for a parameter (without lexical backticks).
+pub(crate) fn parameter_name(name: &str) -> String {
+    match name.trim_end_matches('_') {
         "b" | "base" | "Native" | "Loan" | "Unit" | "Outcome" | "work" | "owner" | "borrow"
         | "read" | "checkStatus" | "pin" | "bufferAddress" | "scratch" | "done" | "require"
         | "check" | "call" | "asynchronous" => format!("{name}_"),
         _ => crate::name::parameter(name),
-    };
-    format!("`{name}`")
+    }
+}
+
+// Keep Kotlin keywords usable and avoid shadowing Frame properties/methods or async locals.
+fn parameter(name: &str) -> String {
+    format!("`{}`", parameter_name(name))
 }
 
 fn list(all: impl Iterator<Item = String>) -> String {
     all.collect::<Vec<_>>().join(", ")
 }
 
+/// Bare Kotlin identifier for a record or enum-variant field (without lexical backticks).
+pub(crate) fn field_name(name: &str) -> String {
+    crate::name::escape(name)
+}
+
 pub fn field(f: &Field) -> String {
-    format!("`{}`", crate::name::escape(&f.name))
+    format!("`{}`", field_name(&f.name))
+}
+
+/// Emitted Kotlin class or interface name for an exported type path.
+pub(crate) fn type_name(path: &[String]) -> String {
+    let name = path.get(1..).map_or_else(String::new, |it| it.join("_"));
+    match name.as_str() {
+        "String" | "Error" | "Frame" | "Result" | "Range" | "Number" => format!("Snek{name}"),
+        _ => name,
+    }
 }
 
 pub fn method(f: &Function) -> String {
@@ -384,16 +402,11 @@ impl Kotlin<'_> {
     }
 
     fn named(self, t: &Type) -> String {
-        let name = self
-            .0
+        self.0
             .api
             .path(t)
-            .map(|it| it[1..].join("_"))
-            .unwrap_or_default();
-        match name.as_str() {
-            "String" | "Error" | "Frame" | "Result" | "Range" | "Number" => format!("Snek{name}"),
-            _ => name,
-        }
+            .map(|it| type_name(it))
+            .unwrap_or_default()
     }
 
     pub fn ty(self, t: &Type) -> Result<String> {

@@ -188,14 +188,7 @@ impl Python<'_> {
 
     /// The class of a type with a name, or that owns one of its values.
     pub fn class(&self, ty: &Type) -> String {
-        let path = self.api.path(ty).map(|it| {
-            // Without the library's own.
-            it[1..]
-                .iter()
-                .map(|it| Self::segment(it))
-                .collect::<Vec<_>>()
-                .join("_")
-        });
+        let path = self.api.path(ty).map(|it| class_name(it));
         format!("{}{}", self.package, path.unwrap_or_default())
     }
 
@@ -236,13 +229,7 @@ impl Python<'_> {
             (Some(_), Access::Hash) => "__hash__".into(),
             (Some(_), Access::Debug) => "__repr__".into(),
             (Some(_), _) => escape(function.name()),
-            (None, _) => {
-                let path: Vec<String> = function.path[1..]
-                    .iter()
-                    .map(|it| Self::segment(it))
-                    .collect();
-                format!("{}{}", self.package, escape(&path.join("_")))
-            }
+            (None, _) => format!("{}{}", self.package, function_name(&function.path)),
         }
     }
 
@@ -468,7 +455,7 @@ impl Writer<'_> {
             let about = |error| format!("Python: async `{}`: {error}", function.path.join("::"));
             self.check(function, None).map_err(about)?;
             let mut method = self.method(String::new(), None, function);
-            method.name = format!("{}_async", self.called(None, function));
+            method.name = async_name(&function.path);
             method.is_async = true;
             method.docs = format!("{}\n\n{ASYNC}", method.docs).trim().into();
             let error = function.err.as_ref().filter(|it| errors.contains(it));
@@ -951,6 +938,28 @@ fn docstring(docs: &str, indent: &str) -> String {
         })
         .collect();
     format!("{indent}\"\"\"{}\"\"\"\n", docs.join("\n"))
+}
+
+/// Emitted Python class name for an exported type path (without package prefix).
+pub(crate) fn class_name(path: &[String]) -> String {
+    path.get(1..)
+        .map(|it| {
+            it.iter()
+                .map(|s| Python::segment(s))
+                .collect::<Vec<_>>()
+                .join("_")
+        })
+        .unwrap_or_default()
+}
+
+/// Emitted Python free-function name for an exported function path (without package prefix).
+pub(crate) fn function_name(path: &[String]) -> String {
+    escape(&class_name(path))
+}
+
+/// Emitted Python async-function name for an exported async function path (without package prefix).
+pub(crate) fn async_name(path: &[String]) -> String {
+    format!("{}_async", function_name(path))
 }
 
 /// A name that Python can have: `_` follows a keyword.

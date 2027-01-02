@@ -246,6 +246,59 @@ fn a_break_of_the_web_package_alone_needs_an_incompatible_version() -> Tested {
     Ok(())
 }
 
+/// A pre-upgrade baseline `api.json` that lacks emitted Kotlin overrides fails closed on release rather than comparing raw-vs-raw.
+#[test]
+fn a_missing_kotlin_emitted_spelling_fails_closed_on_release() -> Tested {
+    let slab = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rattle/slab");
+    let made = tempfile::tempdir()?;
+    let root = made.path();
+    let manifest = root.join("Cargo.toml");
+    let now = fs::read_to_string(slab.join("api.json"))?;
+    let mut old: serde_json::Value = serde_json::from_str(&now)?;
+    let removed = old["callers"]["kotlin"]["as_c"]["has"]
+        .as_object_mut()
+        .ok_or("no kotlin has")?
+        .remove("slab::Frame");
+    assert!(
+        removed.is_some(),
+        "expected slab::Frame emitted override in committed slab api.json"
+    );
+    fs::write(
+        &manifest,
+        "[package]\nname = \"slab\"\nversion = \"0.1.0\"\n",
+    )?;
+    fs::write(root.join("api.json"), old.to_string())?;
+    git(root, &["init", "-q"])?;
+    git(root, &["add", "-A"])?;
+    git(root, &["commit", "-qm", "released"])?;
+    git(root, &["tag", "slab-ffi-v0.1.0"])?;
+    let checked = |version: &str, language| {
+        check_release(
+            root,
+            root,
+            &manifest,
+            version,
+            "slab",
+            None,
+            &[language],
+            || Lock::read(&now).map_err(|it| anyhow::anyhow!(it)),
+        )
+    };
+    let refused = checked("0.1.1", lock::Language::Kotlin).err();
+    let refused = refused
+        .ok_or("it accepted a baseline missing emitted Kotlin spellings")?
+        .to_string();
+    assert!(
+        refused.contains("kotlin: `slab::Frame` was") && refused.contains("SnekFrame"),
+        "{refused}"
+    );
+    checked("0.2.0", lock::Language::Kotlin)?;
+    // C and other languages stay compatible.
+    checked("0.1.1", lock::Language::C)?;
+    checked("0.1.1", lock::Language::Python)?;
+    Ok(())
+}
+
 fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::create_dir_all(to)?;
     for it in fs::read_dir(from)? {

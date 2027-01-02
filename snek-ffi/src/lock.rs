@@ -5,12 +5,13 @@
 //! `None` of an `Option` or a mistake, and a `&mut T` leaves a handle to its caller where a `T` takes it.
 //!
 //! Beside it is what each other language gets, which has its own refusals and its own rules: Python and Kotlin by the items of their
-//! own [`Api`], of which the file has only what isn't as C's, and JavaScript by its declarations and which crates never panic. A caller there may say a parameter's
-//! name, and a call that starts to wait or to run foreign code holds up others, so both count.
+//! own [`Api`] with their emitted parameter, field, and renamed item spellings, of which the file has only what differs from C's
+//! raw IR names (failing closed when an older lock lacks those emitted overrides), and JavaScript by its declarations and which crates
+//! never panic. A caller there may say a parameter's name, and a call that starts to wait or to run foreign code holds up others, so both count.
 
 use crate::abi::Abi;
 use crate::header::outline;
-use crate::ir::{Api, Field, Form, Function, Type, Variant};
+use crate::ir::{Access, Api, Field, Form, Function, Type, Variant};
 use crate::package::{Caller, Library};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -113,7 +114,7 @@ impl Lock {
                 lock
             }
         };
-        let base = items(&lock.api, None)?;
+        let base = items(&lock.api, None, None)?;
         for language in languages.iter().filter(|it| **it != Language::C) {
             let surface = match language {
                 Language::Web => web(folder).and_then(|mut all| {
@@ -235,7 +236,7 @@ impl Lock {
                 Some(all.collect())
             }
             Some(Surface::AsC { lacks, has }) => {
-                let mut all = items(&self.api, None)?;
+                let mut all = items(&self.api, None, None)?;
                 all.retain(|name, _| !lacks.contains(name));
                 all.extend(has.clone());
                 Some(all)
@@ -362,7 +363,11 @@ fn native(
             return Ok(Surface::Declares(all));
         }
     }
-    let own = items(&library.api.without_docs(), poll(&library, language))?;
+    let own = items(
+        &library.api.without_docs(),
+        poll(&library, language),
+        Some(language),
+    )?;
     Ok(as_c(base, &own))
 }
 
@@ -441,12 +446,98 @@ const FACTS: [(&str, &str); 3] = [
     ("no_panic", "may now panic"),
 ];
 
+/// Unescaped default identifier from an item's path (dropping the library prefix).
+fn raw_path(path: &[String]) -> String {
+    path.get(1..).map_or_else(String::new, |it| it.join("_"))
+}
+
+/// Emitted parameter name for `language`, or the raw IR name for the C baseline (`None`).
+fn param_name(name: &str, language: Option<Language>) -> String {
+    match language {
+        Some(Language::Python) => crate::python::parameter(name),
+        Some(Language::Kotlin) => crate::kotlin::parameter_name(name),
+        _ => name.to_owned(),
+    }
+}
+
+/// Emitted record or enum-variant field name for `language`, or the raw IR name for the C baseline (`None`).
+fn field_name(name: &str, language: Option<Language>) -> String {
+    match language {
+        Some(Language::Kotlin) => crate::kotlin::field_name(name),
+        Some(Language::Python) => crate::python::parameter(name),
+        _ => name.to_owned(),
+    }
+}
+
+/// Emitted type name if `language` renames or escapes it relative to the unescaped default.
+fn emitted_type_name(path: &[String], language: Option<Language>) -> Option<String> {
+    let default = raw_path(path);
+    let emitted = match language {
+        Some(Language::Kotlin) => crate::kotlin::type_name(path),
+        Some(Language::Python) => crate::python::class_name(path),
+        _ => return None,
+    };
+    (emitted != default).then_some(emitted)
+}
+
+/// Emitted function or method name if `language` escapes it relative to the unescaped default.
+fn emitted_function_name(
+    function: &Function,
+    owner: Option<&Type>,
+    language: Option<Language>,
+) -> Option<String> {
+    match language {
+        Some(Language::Python) => match owner {
+            Some(_) if matches!(function.access, Access::Eq | Access::Hash | Access::Debug) => None,
+            Some(_) => {
+                let default = function.name();
+                let emitted = crate::python::escape(default);
+                (emitted != default).then_some(emitted)
+            }
+            None => {
+                let default = raw_path(&function.path);
+                let emitted = crate::python::function_name(&function.path);
+                (emitted != default).then_some(emitted)
+            }
+        },
+        Some(Language::Kotlin) => {
+            let default = raw_path(&function.path);
+            let emitted = crate::kotlin::method(function);
+            (emitted != default).then_some(emitted)
+        }
+        _ => None,
+    }
+}
+
+/// Emitted async-function name if `language` escapes it relative to the unescaped default.
+fn emitted_async_name(function: &Function, language: Option<Language>) -> Option<String> {
+    let default = format!("{}_async", raw_path(&function.path));
+    let emitted = match language {
+        Some(Language::Python) => crate::python::async_name(&function.path),
+        Some(Language::Kotlin) => format!("{}_async", crate::kotlin::method(function)),
+        _ => return None,
+    };
+    (emitted != default).then_some(emitted)
+}
+
 /// Each item of an API, by its path, with all that a binding which has the names of Rust shows of it.
-fn items(api: &Api, poll: Option<&[String; 2]>) -> Result<BTreeMap<String, Value>, String> {
+///
+/// When `language` is `Some(Language::Python | Language::Kotlin)`, parameter names, record/enum-variant field names,
+/// and any renamed/escaped item names (`"emitted_name"`) are projected through that language's shared escaping helpers.
+/// When `language` is `None`, raw Rattle IR spellings are preserved as the C baseline for [`Surface::AsC`].
+fn items(
+    api: &Api,
+    poll: Option<&[String; 2]>,
+    language: Option<Language>,
+) -> Result<BTreeMap<String, Value>, String> {
     let mut all = BTreeMap::new();
     let mut add = |name: String, it: Value| all.insert(name, named(it, api));
     let function = |it: &Function| {
-        let params: Vec<_> = it.params.iter().map(|it| (&it.name, &it.ty)).collect();
+        let params: Vec<_> = it
+            .params
+            .iter()
+            .map(|p| (param_name(&p.name, language), &p.ty))
+            .collect();
         json!({
             "receiver": it.receiver,
             "params": params,
@@ -459,42 +550,77 @@ fn items(api: &Api, poll: Option<&[String; 2]>) -> Result<BTreeMap<String, Value
             "no_panic": !api.may_panic.contains(&it.path),
         })
     };
-    let fields =
+    let raw_fields =
         |all: &[Field]| -> Vec<Value> { all.iter().map(|it| json!([it.name, it.ty])).collect() };
-    let variants = |all: &[Variant]| -> Vec<Value> {
+    let raw_variants = |all: &[Variant]| -> Vec<Value> {
         all.iter()
-            .map(|it| json!([it.name, it.discriminant.to_string(), fields(&it.fields)]))
+            .map(|it| json!([it.name, it.discriminant.to_string(), raw_fields(&it.fields)]))
             .collect()
     };
-    for (_, it) in api.all() {
-        add(format!("{}()", it.path.join("::")), function(it));
+    let value_fields = |all: &[Field]| -> Vec<Value> {
+        all.iter()
+            .map(|it| json!([field_name(&it.name, language), it.ty]))
+            .collect()
+    };
+    let value_variants = |all: &[Variant]| -> Vec<Value> {
+        all.iter()
+            .map(|it| {
+                json!([
+                    it.name,
+                    it.discriminant.to_string(),
+                    value_fields(&it.fields)
+                ])
+            })
+            .collect()
+    };
+    for (owner, it) in api.all() {
+        let mut own = function(it);
+        if let Some(name) = emitted_function_name(it, owner.as_ref(), language) {
+            own["emitted_name"] = Value::String(name);
+        }
+        add(format!("{}()", it.path.join("::")), own);
     }
     for it in &api.async_functions {
         let mut own = function(&it.function);
         own["callback"] = json(&it.callback)?;
+        if let Some(name) = emitted_async_name(&it.function, language) {
+            own["emitted_name"] = Value::String(name);
+        }
         add(format!("async {}()", it.function.path.join("::")), own);
     }
     for it in &api.records {
+        let emitted = emitted_type_name(&it.path, language);
         // Nobody sees how large one is that hides its fields.
-        let own = match it.opaque {
-            Some(_) => json!("hidden"),
-            None => json!({"fields": fields(&it.fields), "is_tuple": it.tuple}),
+        let own = match (it.opaque.is_some(), emitted) {
+            (true, Some(name)) => json!({"hidden": true, "emitted_name": name}),
+            (true, None) => json!("hidden"),
+            (false, emitted) => {
+                let mut own = json!({"fields": value_fields(&it.fields), "is_tuple": it.tuple});
+                if let Some(name) = emitted {
+                    own["emitted_name"] = Value::String(name);
+                }
+                own
+            }
         };
         add(it.path.join("::"), own);
     }
     for it in &api.enums {
-        add(
-            it.path.join("::"),
-            json!({"variants": variants(&it.variants)}),
-        );
+        let mut own = json!({"variants": value_variants(&it.variants)});
+        if let Some(name) = emitted_type_name(&it.path, language) {
+            own["emitted_name"] = Value::String(name);
+        }
+        add(it.path.join("::"), own);
     }
     for it in &api.objects {
         let form = match &it.form {
-            Form::Struct(all) => json!({"fields": fields(all)}),
-            Form::Enum(all) => json!({"variants": variants(all)}),
+            Form::Struct(all) => json!({"fields": raw_fields(all)}),
+            Form::Enum(all) => json!({"variants": raw_variants(all)}),
             form => json(form)?,
         };
-        let own = json!({"form": form, "is_sync": it.sync, "lifetimes": it.lifetimes});
+        let mut own = json!({"form": form, "is_sync": it.sync, "lifetimes": it.lifetimes});
+        if let Some(name) = emitted_type_name(&it.path, language) {
+            own["emitted_name"] = Value::String(name);
+        }
         add(it.path.join("::"), own);
     }
     if let Some(poll) = poll {
