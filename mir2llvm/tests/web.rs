@@ -176,6 +176,21 @@ fn simd128_is_refused_or_right() {
         Some(why) => {
             let why = why.to_string();
             assert!(why.contains("issues/873"), "{why}");
+            if why.contains("LLVM version 23.1.6") {
+                for ty in [
+                    "<4 x i8>",
+                    "<8 x i8>",
+                    "<16 x i8>",
+                    "<4 x i16>",
+                    "<8 x i16>",
+                ] {
+                    assert!(why.contains(&format!("`{ty}` (const)")), "{ty} in {why}");
+                    assert!(
+                        why.contains(&format!("`{ty}` (scalar var)")),
+                        "{ty} in {why}"
+                    );
+                }
+            }
             assert_eq!(new(features).expect_err("no package"), why);
         }
         None => {
@@ -244,6 +259,24 @@ fn moq_mux_core() {
 #[test]
 fn slab() {
     agrees("slab", None);
+}
+
+#[test]
+fn snek_zstd() {
+    agrees("snek_zstd", None);
+}
+
+#[test]
+fn snek_zstd_roundtrip_and_negative_controls() {
+    let folder = source("snek_zstd");
+    let exports = Crate::read(&folder).expect("its MIR").exports;
+    let source = Source::read(&folder, exports).expect("its sources");
+    let out = tempfile::tempdir().expect("a folder");
+    build(&source, Level::Speed, out.path());
+    let given = json!({ "run": "snekZstd", "folder": out.path() });
+    for seen in everywhere(&Engine::ALL, &given) {
+        assert_eq!(seen, json!(true));
+    }
 }
 
 /// Reads a crate whose web exports are declared under `[js.exports]`, rather than `[rs]`.

@@ -357,7 +357,7 @@ class Checkout:
         below = self.packages_below(roots)
         for name in below:
             found |= self.sources(name)
-        if "mir2rs" in below and "snek" in below:
+        if "mir2rs" in below:
             found |= self.translator_sources()
         # Those of all are shorter, and stay as they are when there is one more.
         generated = {name for name, it in self.packages.items() if it["folder"].startswith("generated/")}
@@ -865,6 +865,11 @@ def generate(checkout, text, extra, whole=None):
             shared[name] = checkout.clippy_inputs() | set(more.get("files", []))
         reads[name] = derived(checkout, name, run, more, given,
                               cached=name in tests and task.get("cache") is not False, wrapper_ok=bool(wrappers.get(name)))
+        # The drivers build generated glue and its raw dependencies in a fresh checkout.
+        if name == "snek-ffi-drivers":
+            for path in ("rattle/courier_raw/**", "rattle/courier_node/**"):
+                if not any(covers(pattern, path) for pattern in reads[name] or ()):
+                    raise Refused(f"[tests.{name}] misses {path}")
         if name in shared:
             reads[name] |= shared[name]
 

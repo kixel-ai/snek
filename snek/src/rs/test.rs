@@ -69,6 +69,11 @@ fn the_digest_is_of_the_translator_alone() {
     let own: snek::Digest = super::TRANSLATOR.parse().unwrap();
     let root = crate::repo::Repo::find().unwrap().root;
     assert_eq!(own.to_string(), digest(&root), "build.rs ran too early");
+    assert_eq!(
+        super::TRANSLATOR,
+        mir2rs::TRANSLATOR_DIGEST,
+        "mir2rs::build() must share the exact same translator digest as snek rs"
+    );
 
     let folder = tempfile::tempdir().unwrap();
     let write = |path: &str, text: &str| {
@@ -124,12 +129,14 @@ fn target_resolves_a_library_folder() {
 fn library_cache_key_includes_missing_mir_and_goal() {
     let one = super::LibraryCrate {
         name: "one".into(),
+        folder: Path::new("rattle/one").to_path_buf(),
         manifest: b"[rs]\n".to_vec(),
         mir: None,
         trusted: String::new(),
     };
     let two = super::LibraryCrate {
         name: "two".into(),
+        folder: Path::new("rattle/two").to_path_buf(),
         manifest: b"[rs]\n".to_vec(),
         mir: None,
         trusted: String::new(),
@@ -140,6 +147,7 @@ fn library_cache_key_includes_missing_mir_and_goal() {
         b"name = \"lib\"",
         &[super::LibraryCrate {
             name: "one".into(),
+            folder: Path::new("rattle/one").to_path_buf(),
             manifest: b"[rs]\n".to_vec(),
             mir: None,
             trusted: String::new(),
@@ -150,6 +158,7 @@ fn library_cache_key_includes_missing_mir_and_goal() {
     assert_ne!(first, size);
     let trusting = super::LibraryCrate {
         name: "one".into(),
+        folder: Path::new("rattle/one").to_path_buf(),
         manifest: b"[rs]\n".to_vec(),
         mir: None,
         trusted: "none tls".into(),
@@ -188,7 +197,7 @@ fn library_and_package_only_commands_refuse_their_misuse() {
     };
     let error = super::run(
         super::Task::Emit(super::Emit {
-            program: Some("ffi".into()),
+            programs: vec!["ffi".into()],
             out: None,
             export: vec!["anything".into()],
             size: false,
@@ -201,6 +210,24 @@ fn library_and_package_only_commands_refuse_their_misuse() {
     .to_string();
     assert!(error.contains("--export cannot be used"), "{error}");
 
+    let error = super::run(
+        super::Task::Emit(super::Emit {
+            programs: vec!["slab".into(), "spike".into()],
+            out: None,
+            export: vec!["anything".into()],
+            size: false,
+            allow_stale_mir: false,
+            entries: Vec::new(),
+        }),
+        limits,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("--export cannot be used with multiple crates"),
+        "{error}"
+    );
+
     for task in [
         super::Task::Materialize {
             program: "ffi".into(),
@@ -210,8 +237,25 @@ fn library_and_package_only_commands_refuse_their_misuse() {
         },
     ] {
         let error = super::run(task, limits).unwrap_err().to_string();
-        assert!(error.contains("library.toml folder"), "{error}");
+        assert!(error.contains("outside Cargo package"), "{error}");
     }
+}
+
+#[test]
+fn library_refuses_external_crate_listed_directly() {
+    let repo = crate::repo::Repo::find().unwrap();
+    let manifest = repo.manifest().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("library.toml"),
+        "name = \"bad\"\n[[crates]]\ncrate = \"rbsp\"\n",
+    )
+    .unwrap();
+    let error = super::ensure_library_members_local(&manifest, dir.path())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("rbsp"), "{error}");
+    assert!(error.contains("[external]"), "{error}");
 }
 
 /// The Rust of a program is worth less than its MIR if other Rust runs in the place of what the proof used.

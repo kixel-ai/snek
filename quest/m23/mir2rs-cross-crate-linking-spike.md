@@ -4,7 +4,7 @@
 
 Design and prove a fail-closed cross-crate [`mir2rs`](/mir2rs) dependency-linking contract on one upstream/downstream crate pair (with cyclic and version-mismatch negative controls) so modular `crates.io` dependency graphs (`kio`, `kuic`, `kongest`, `moq-*`, `kodecs-*`) can import upstream `mir2rs`-generated Rust crates with shared Rust type identity instead of re-inlining the entire transitive MIR closure into every crate — while keeping monolithic per-crate emission as the default fallback until the contract is validated.
 
-Non-goals: rolling cross-crate linking out across every org crate in this spike, relaxing semver/ABI mismatch checks, or replacing single-package multi-crate `library.toml` packaging ([`mir2rs-library-toml-packaging.md`](/quest/m23/mir2rs-library-toml-packaging.md)).
+Non-goals: rolling cross-crate linking out across every org crate in this spike, relaxing semver/ABI mismatch checks, or replacing single-package multi-crate `library.toml` packaging ([#1042](https://github.com/kixel-ai/snek/pull/1042)).
 
 ## Plan
 
@@ -41,7 +41,7 @@ Implementation steps:
 
 ## Related
 
-- [Support library.toml multi-crate packages in snek rs materialize and verify-package](/quest/m23/mir2rs-library-toml-packaging.md) - single-package multi-crate publishing alternative
+- [Support library.toml multi-crate packages in snek rs materialize and verify-package](https://github.com/kixel-ai/snek/pull/1042) - single-package multi-crate publishing alternative
 - [Port mir2rs to proven native Rattle (preserving crates.io publication)](/quest/m24/rattle-mir2rs.md) - native Rattle `mir2rs` inherits any Go cross-crate linking contract
 
 ## Hosts

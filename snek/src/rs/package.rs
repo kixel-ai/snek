@@ -4,15 +4,17 @@
 //! The package is either the folder of the crate itself, with a `Cargo.toml` beside the
 //! `snek.toml`, or a Rattle source folder nested below an enclosing Cargo package.
 
-use super::Made;
 use super::cache::Files;
+use super::{LibraryMember, Made, MadeLibrary};
 use anyhow::{Context, Result, bail, ensure};
+use rattle_lower::binding::AXIOMS as IMPORTS_AXIOMS;
+use rattle_lower::library::MANIFEST as LIBRARY_MANIFEST;
 use rattle_lower::stand_ins::{AXIOMS, CONDITIONAL};
 use snek::Digest;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 /// Where a package has its Rust, which its `build.rs` looks for.
@@ -64,9 +66,347 @@ pub fn packaged(made: Made, translator: &str) -> Result<Files> {
     Ok(files)
 }
 
+/// Materialized files and verified member layout for a `library.toml` multi-crate package.
+pub struct PackagedLibrary {
+    pub files: Files,
+    lib_rel: String,
+    members: Vec<PackagedMember>,
+}
+
+struct PackagedMember {
+    folder: PathBuf,
+    rel_path: String,
+    has_mir: bool,
+    axioms: Vec<String>,
+}
+
+fn relative_slash(path: &Path) -> Result<String> {
+    let mut parts = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => {
+                let part = part
+                    .to_str()
+                    .with_context(|| format!("{} isn't UTF-8", path.display()))?;
+                ensure!(
+                    !part.contains(['\\', '\n', '\r']) && !part.chars().any(char::is_whitespace),
+                    "{} contains unsupported path characters",
+                    path.display()
+                );
+                parts.push(part);
+            }
+            _ => bail!("{} isn't a plain relative path", path.display()),
+        }
+    }
+    ensure!(!parts.is_empty(), "path must not be empty");
+    Ok(parts.join("/"))
+}
+
+/// Validate that `folder` belongs to a Cargo `[package]` enclosing every listed member crate.
+pub fn check_library_layout(folder: &Path, members: &[(String, PathBuf)]) -> Result<()> {
+    let (package, source) = layout(folder)?;
+    let _ = relative_slash(
+        source
+            .join(LIBRARY_MANIFEST)
+            .strip_prefix(&package)
+            .context("library.toml is outside its Cargo package")?,
+    )?;
+    ensure!(
+        !members.is_empty(),
+        "{} lists no member crates",
+        source.join(LIBRARY_MANIFEST).display()
+    );
+    let mut seen_names = BTreeSet::new();
+    let mut seen_paths = BTreeSet::new();
+    for (name, member_folder) in members {
+        let normalized = snek_manifest::normalize_name(name)
+            .map_err(|error| anyhow::anyhow!("{name}: {error}"))?;
+        ensure!(
+            seen_names.insert(normalized),
+            "{} lists `{name}` more than once",
+            source.join(LIBRARY_MANIFEST).display()
+        );
+        let member_folder = fs::canonicalize(member_folder)
+            .with_context(|| format!("can't access {}", member_folder.display()))?;
+        ensure!(
+            member_folder != source,
+            "member crate `{name}` shares the same folder as {}",
+            source.join(LIBRARY_MANIFEST).display()
+        );
+        let rel = member_folder.strip_prefix(&package).with_context(|| {
+            format!(
+                "member crate `{name}` at {} is outside Cargo package {}: cargo package can only ship member crates inside the package directory",
+                member_folder.display(),
+                package.display()
+            )
+        })?;
+        let rel_path = relative_slash(rel)?;
+        ensure!(
+            seen_paths.insert(rel_path.clone()),
+            "two member crates resolve to `{rel_path}`"
+        );
+    }
+    Ok(())
+}
+
+/// What a `library.toml` package has of what `mir2rs` wrote: the Rust with provenance banners and
+/// member headers, plus `manifest.sha256` covering every generated `.rs` file, `library.toml`, and
+/// every member crate's `snek.toml`, `mir/rpkg.sha256`, `mir/sources.sha256`, and axioms.
+pub fn packaged_library(
+    folder: &Path,
+    made: MadeLibrary,
+    translator: &str,
+) -> Result<PackagedLibrary> {
+    let (package, source) = layout(folder)?;
+    let lib_rel = relative_slash(
+        source
+            .join(LIBRARY_MANIFEST)
+            .strip_prefix(&package)
+            .context("library.toml is outside its Cargo package")?,
+    )?;
+    let MadeLibrary {
+        name,
+        library_manifest,
+        files,
+        members,
+    } = made;
+    ensure!(
+        !members.is_empty(),
+        "{} lists no member crates",
+        source.join(LIBRARY_MANIFEST).display()
+    );
+    ensure!(
+        members.iter().any(|it| it.mir.is_some()),
+        "{} has no member crate with a committed proof",
+        source.join(LIBRARY_MANIFEST).display()
+    );
+
+    let mut ordered: Vec<(String, LibraryMember)> = Vec::with_capacity(members.len());
+    let mut seen_names = BTreeSet::new();
+    for member in members {
+        let normalized = snek_manifest::normalize_name(&member.name)
+            .map_err(|error| anyhow::anyhow!("{}: {error}", member.name))?;
+        ensure!(
+            seen_names.insert(normalized.clone()),
+            "{} lists `{}` more than once",
+            source.join(LIBRARY_MANIFEST).display(),
+            member.name
+        );
+        ordered.push((normalized, member));
+    }
+    ordered.sort_by(|(left, _), (right, _)| left.cmp(right));
+
+    let mut input_digests = BTreeMap::new();
+    let library_digest = Digest::of(&library_manifest);
+    input_digests.insert(lib_rel.clone(), library_digest);
+
+    let mut packaged_members = Vec::with_capacity(ordered.len());
+    let mut seen_paths = BTreeSet::new();
+    let mut member_headers = Vec::with_capacity(ordered.len());
+    let mut axiom_headers = Vec::new();
+    let mut conditional_tags: Vec<&'static str> = Vec::new();
+    let mut conditional_reasons: Vec<String> = Vec::new();
+    let push_tag = |tags: &mut Vec<&'static str>, tag: &'static str| {
+        if !tags.contains(&tag) {
+            tags.push(tag);
+        }
+    };
+
+    for (normalized, member) in ordered {
+        let member_folder = fs::canonicalize(&member.folder)
+            .with_context(|| format!("can't access {}", member.folder.display()))?;
+        ensure!(
+            member_folder != source,
+            "member crate `{}` shares the same folder as {}",
+            member.name,
+            source.join(LIBRARY_MANIFEST).display()
+        );
+        let rel = member_folder.strip_prefix(&package).with_context(|| {
+            format!(
+                "member crate `{}` at {} is outside Cargo package {}: cargo package can only ship member crates inside the package directory",
+                member.name,
+                member_folder.display(),
+                package.display()
+            )
+        })?;
+        let rel_path = relative_slash(rel)?;
+        ensure!(
+            seen_paths.insert(rel_path.clone()),
+            "two member crates resolve to `{rel_path}`"
+        );
+
+        let entry: snek_manifest::Entry = toml::from_str(&member.manifest).with_context(|| {
+            format!("can't parse {}", member_folder.join("snek.toml").display())
+        })?;
+        let mut axioms = BTreeSet::new();
+
+        let stand_ins = entry
+            .rs
+            .as_ref()
+            .map(|it| &it.stand_ins)
+            .filter(|it| !it.is_empty());
+        if let Some(stand_ins) = stand_ins {
+            let path = member_folder.join(AXIOMS);
+            ensure!(
+                path.is_file(),
+                "member crate `{}` declares [rs.stand-ins] but lacks {}",
+                member.name,
+                path.display()
+            );
+            axioms.insert(AXIOMS.to_owned());
+            push_tag(&mut conditional_tags, AXIOMS);
+            let names: Vec<_> = stand_ins.keys().map(String::as_str).collect();
+            conditional_reasons.push(format!(
+                "{normalized}: stand-ins ({}) via {AXIOMS}",
+                names.join(", ")
+            ));
+        } else {
+            let path = member_folder.join(AXIOMS);
+            ensure!(
+                !path.exists(),
+                "{} exists, but member crate `{}` declares no [rs.stand-ins]",
+                path.display(),
+                member.name
+            );
+        }
+
+        let imports = entry
+            .c
+            .as_ref()
+            .map(|it| &it.imports)
+            .filter(|it| !it.is_empty());
+        if let Some(imports) = imports {
+            let path = member_folder.join(IMPORTS_AXIOMS);
+            ensure!(
+                path.is_file(),
+                "member crate `{}` declares [c.imports] but lacks {}",
+                member.name,
+                path.display()
+            );
+            axioms.insert(IMPORTS_AXIOMS.to_owned());
+            push_tag(&mut conditional_tags, IMPORTS_AXIOMS);
+            let names: Vec<_> = imports.keys().map(String::as_str).collect();
+            conditional_reasons.push(format!(
+                "{normalized}: foreign imports ({}) via {IMPORTS_AXIOMS}",
+                names.join(", ")
+            ));
+        } else {
+            let path = member_folder.join(IMPORTS_AXIOMS);
+            ensure!(
+                !path.exists(),
+                "{} exists, but member crate `{}` declares no [c.imports]",
+                path.display(),
+                member.name
+            );
+        }
+
+        if let Some(foreign) = &entry.foreign {
+            let axiom_rel = relative_slash(Path::new(&foreign.axioms))?;
+            let path = member_folder.join(&axiom_rel);
+            ensure!(
+                path.is_file(),
+                "member crate `{}` declares [foreign] but lacks {}",
+                member.name,
+                path.display()
+            );
+            axioms.insert(axiom_rel.clone());
+            push_tag(&mut conditional_tags, "foreign");
+            conditional_reasons.push(format!("{normalized}: foreign ({axiom_rel})"));
+        }
+
+        input_digests.insert(
+            format!("{rel_path}/snek.toml"),
+            Digest::of(member.manifest.as_bytes()),
+        );
+        if let Some(mir) = member.mir {
+            for file in ["mir/rpkg.sha256", "mir/sources.sha256"] {
+                let path = member_folder.join(file);
+                let bytes =
+                    fs::read(&path).with_context(|| format!("can't read {}", path.display()))?;
+                input_digests.insert(format!("{rel_path}/{file}"), Digest::of(&bytes));
+            }
+            member_headers.push(format!("// snek-member: {normalized} {rel_path} {mir}\n"));
+        } else {
+            ensure!(
+                !member_folder.join("mir/rpkg.sha256").exists(),
+                "member crate `{}` has mir/rpkg.sha256 without a committed MIR",
+                member.name
+            );
+            member_headers.push(format!("// snek-member: {normalized} {rel_path} none\n"));
+        }
+
+        let axioms: Vec<_> = axioms.into_iter().collect();
+        for axiom in &axioms {
+            let path = member_folder.join(axiom);
+            let bytes =
+                fs::read(&path).with_context(|| format!("can't read {}", path.display()))?;
+            let rel_axiom = format!("{rel_path}/{axiom}");
+            input_digests.insert(rel_axiom.clone(), Digest::of(&bytes));
+            axiom_headers.push(format!("// snek-axiom: {rel_axiom}\n"));
+        }
+
+        packaged_members.push(PackagedMember {
+            folder: member_folder,
+            rel_path,
+            has_mir: member.mir.is_some(),
+            axioms,
+        });
+    }
+
+    let trust = if conditional_reasons.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "// The Rust is conditional ({}): {} — only tests check.\n",
+            conditional_tags.join(", "),
+            conditional_reasons.join("; ")
+        )
+    };
+    let banner = format!(
+        "// Generated by snek from proven Rattle MIR for library {name} — do not edit.\n{trust}"
+    );
+    let mut of = format!("// snek-library-sha256: {library_digest}\n");
+    for line in &member_headers {
+        of.push_str(line);
+    }
+    for line in &axiom_headers {
+        of.push_str(line);
+    }
+    of.push_str(&format!("// snek-translator-sha256: {translator}\n"));
+
+    let mut rust: Vec<(String, String)> = files
+        .into_iter()
+        .filter(|(name, _)| name.ends_with(".rs"))
+        .collect();
+    rust.sort_by(|(left, _), (right, _)| left.cmp(right));
+    let mut out_files: Files = rust
+        .into_iter()
+        .map(|(name, text)| {
+            let of = if name == ROOT { of.as_str() } else { "" };
+            (name, format!("{banner}{of}{text}"))
+        })
+        .collect();
+
+    let mut sums = String::new();
+    for (name, text) in &out_files {
+        sums.push_str(&format!("{}  {name}\n", Digest::of(text.as_bytes())));
+    }
+    for (path, digest) in &input_digests {
+        sums.push_str(&format!("{digest}  {path}\n"));
+    }
+    out_files.push((MANIFEST.to_owned(), sums));
+
+    Ok(PackagedLibrary {
+        files: out_files,
+        lib_rel,
+        members: packaged_members,
+    })
+}
+
 /// Return the Cargo package that ships this Rattle source folder.
 fn layout(folder: &Path) -> Result<(PathBuf, PathBuf)> {
-    for package in folder.ancestors() {
+    let source = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    for package in source.ancestors() {
         let path = package.join("Cargo.toml");
         if path.is_file() {
             let manifest: toml::Table = toml::from_str(&fs::read_to_string(&path)?)
@@ -76,7 +416,7 @@ fn layout(folder: &Path) -> Result<(PathBuf, PathBuf)> {
                 "{} has no [package] table",
                 path.display()
             );
-            return Ok((package.to_path_buf(), folder.to_path_buf()));
+            return Ok((package.to_path_buf(), source));
         }
     }
     bail!(
@@ -136,6 +476,31 @@ pub fn verify(folder: &Path, files: &Files) -> Result<u64> {
         );
     }
     check_generated(&source.join(GENERATED), Some(files))?;
+    pack_and_test(&package, |unpacked| {
+        check_contents(&package, &source, unpacked)
+    })
+}
+
+/// Packs a `library.toml` package, verifies all member sources, MIR hashes, axioms, and generated
+/// files in the unpacked `.crate` tarball, and runs offline `cargo check` and `cargo test` with
+/// `snek` removed from `PATH`. Returns the `.crate` size in bytes.
+pub fn verify_library(folder: &Path, packaged: &PackagedLibrary) -> Result<u64> {
+    let (package, source) = layout(folder)?;
+    for (name, text) in &packaged.files {
+        let path = source.join(GENERATED).join(name);
+        ensure!(
+            fs::read_to_string(&path).is_ok_and(|it| it == *text),
+            "{} isn't the Rust of the library's MIR: run `snek rs materialize` first",
+            path.display()
+        );
+    }
+    check_library_generated(&package, &source.join(GENERATED), packaged)?;
+    pack_and_test(&package, |unpacked| {
+        check_library_contents(&package, &source, unpacked, packaged)
+    })
+}
+
+fn pack_and_test(package: &Path, check: impl FnOnce(&Path) -> Result<()>) -> Result<u64> {
     // Outside of the checkout, whose workspace and settings Cargo would find.
     let place = tempfile::tempdir()?;
     let place = place.path();
@@ -144,7 +509,7 @@ pub fn verify(folder: &Path, files: &Files) -> Result<u64> {
         // `verify` does more than Cargo's own check, which has a `snek`.
         .args(["package", "--allow-dirty", "--no-verify", "--target-dir"])
         .arg(&target)
-        .current_dir(&package))?;
+        .current_dir(package))?;
     let packed = only(&target.join("package"), |it| {
         it.extension().is_some_and(|it| it == "crate")
     })?;
@@ -160,7 +525,7 @@ pub fn verify(folder: &Path, files: &Files) -> Result<u64> {
         .arg(&packed)
         .current_dir(&unpacked))?;
     let unpacked = only(&unpacked, |_| true)?;
-    check_contents(&package, &source, &unpacked)?;
+    check(&unpacked)?;
 
     let (path, cache) = (without_snek(&place.join("path"))?, place.join("cache"));
     fs::create_dir(&cache)?;
@@ -180,6 +545,173 @@ pub fn verify(folder: &Path, files: &Files) -> Result<u64> {
             .current_dir(&unpacked))?;
     }
     Ok(size)
+}
+
+/// Verify that an unpacked `library.toml` `.crate` tarball includes `library.toml`, every member's
+/// `snek.toml`, `mir/{rpkg,sources}.sha256`, axioms, and Rattle sources, and no test-only `mir/`
+/// files.
+fn check_library_contents(
+    package: &Path,
+    source: &Path,
+    unpacked: &Path,
+    packaged: &PackagedLibrary,
+) -> Result<()> {
+    let prefix = source
+        .strip_prefix(package)
+        .context("the library folder is outside its Cargo package")?;
+    let mut wanted = BTreeSet::from([PathBuf::from(&packaged.lib_rel)]);
+    for (name, _) in &packaged.files {
+        wanted.insert(prefix.join(GENERATED).join(name));
+    }
+    for member in &packaged.members {
+        let member_prefix = Path::new(&member.rel_path);
+        wanted.insert(member_prefix.join("snek.toml"));
+        if member.has_mir {
+            wanted.insert(member_prefix.join("mir/rpkg.sha256"));
+            wanted.insert(member_prefix.join("mir/sources.sha256"));
+        }
+        for axiom in &member.axioms {
+            wanted.insert(member_prefix.join(axiom));
+        }
+        for part in ["src", "specs", "lemmas", "proofs"] {
+            if member.folder.join(part).exists() {
+                let mut files = BTreeSet::new();
+                list(&member.folder, Path::new(part), &mut files)?;
+                wanted.extend(files.into_iter().map(|path| member_prefix.join(path)));
+            }
+        }
+    }
+    let lacks: Vec<_> = wanted
+        .iter()
+        .filter(|it| !unpacked.join(it).exists())
+        .map(|it| it.display().to_string())
+        .collect();
+    ensure!(
+        lacks.is_empty(),
+        "the package lacks {}, which the `include` of its Cargo.toml has to name",
+        lacks.join(", ")
+    );
+    for member in &packaged.members {
+        let member_mir = Path::new(&member.rel_path).join("mir");
+        if member.has_mir {
+            let mut mir = BTreeSet::new();
+            list(unpacked, &member_mir, &mut mir)?;
+            mir.retain(|it| {
+                it != &member_mir.join("rpkg.sha256") && it != &member_mir.join("sources.sha256")
+            });
+            if let Some(it) = mir.first() {
+                bail!(
+                    "the package has {}, which only tests read: its `include` should name just mir/rpkg.sha256 and mir/sources.sha256",
+                    it.display()
+                );
+            }
+        } else if unpacked.join(&member_mir).exists() {
+            bail!(
+                "the package has {}, which belongs to no committed proof",
+                member_mir.display()
+            );
+        }
+    }
+    check_library_generated(unpacked, &unpacked.join(prefix).join(GENERATED), packaged)?;
+    Ok(())
+}
+
+/// Verify `manifest.sha256`, every generated `.rs` file, `library.toml`, and every member's
+/// manifest, MIR hash files, and axioms for a `library.toml` package.
+fn check_library_generated(
+    package_root: &Path,
+    generated: &Path,
+    packaged: &PackagedLibrary,
+) -> Result<()> {
+    let manifest_path = generated.join(MANIFEST);
+    let text = fs::read_to_string(&manifest_path)
+        .with_context(|| format!("can't read {}", manifest_path.display()))?;
+    let mut expected = BTreeMap::new();
+    for line in text.lines() {
+        let (hash, name) = line.split_once("  ").ok_or_else(|| {
+            anyhow::anyhow!("{} has an invalid line `{line}`", manifest_path.display())
+        })?;
+        let digest: Digest = hash.parse().map_err(|_| {
+            anyhow::anyhow!("{} has an invalid hash for {name}", manifest_path.display())
+        })?;
+        if expected.insert(name.to_owned(), digest).is_some() {
+            bail!("{} names {name} more than once", manifest_path.display());
+        }
+    }
+
+    let mut generated_rs = BTreeSet::new();
+    for entry in fs::read_dir(generated)? {
+        let entry = entry?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|name| anyhow::anyhow!("{name:?} isn't UTF-8"))?;
+        ensure!(
+            entry.file_type()?.is_file() && (name.ends_with(".rs") || name == MANIFEST),
+            "unexpected entry in generated files: {}",
+            entry.path().display()
+        );
+        if name != MANIFEST {
+            generated_rs.insert(name);
+        }
+    }
+
+    let mut expected_inputs = BTreeSet::from([packaged.lib_rel.clone()]);
+    for member in &packaged.members {
+        expected_inputs.insert(format!("{}/snek.toml", member.rel_path));
+        if member.has_mir {
+            expected_inputs.insert(format!("{}/mir/rpkg.sha256", member.rel_path));
+            expected_inputs.insert(format!("{}/mir/sources.sha256", member.rel_path));
+        }
+        for axiom in &member.axioms {
+            expected_inputs.insert(format!("{}/{axiom}", member.rel_path));
+        }
+    }
+
+    let all_expected: BTreeSet<String> = generated_rs
+        .iter()
+        .cloned()
+        .chain(expected_inputs.iter().cloned())
+        .collect();
+    let listed: BTreeSet<String> = expected.keys().cloned().collect();
+    ensure!(
+        listed == all_expected,
+        "{} doesn't list exactly the generated Rust files, library.toml, and member inputs",
+        manifest_path.display()
+    );
+
+    for name in &generated_rs {
+        let bytes = fs::read(generated.join(name))?;
+        let want = expected.get(name).context("generated file disappeared")?;
+        ensure!(
+            Digest::of(&bytes) == *want,
+            "{} changed since it was materialized",
+            generated.join(name).display()
+        );
+    }
+    for rel in &expected_inputs {
+        let path = package_root.join(rel);
+        let bytes = fs::read(&path).with_context(|| format!("can't read {}", path.display()))?;
+        let want = expected.get(rel).context("input entry disappeared")?;
+        ensure!(
+            Digest::of(&bytes) == *want,
+            "{} changed since it was materialized",
+            path.display()
+        );
+    }
+
+    let expected_manifest = packaged
+        .files
+        .iter()
+        .find(|(name, _)| name == MANIFEST)
+        .map(|(_, text)| text.as_str())
+        .context("packaged library has no manifest.sha256")?;
+    ensure!(
+        text == expected_manifest,
+        "{} isn't the manifest of this translation",
+        manifest_path.display()
+    );
+    Ok(())
 }
 
 /// That the package has its Rust and what was proven, and nothing that only our tests read.
@@ -424,6 +956,350 @@ mod tests {
         fs::write(nested.join("snek.toml"), "[rs]\n").expect("snek manifest");
         let files = vec![(ROOT.to_owned(), "pub fn f() {}\n".to_owned())];
         let out = materialize(&nested, &files).expect("materialized");
-        assert_eq!(out, nested.join(GENERATED));
+        assert_eq!(out, fs::canonicalize(&nested).unwrap().join(GENERATED));
+    }
+
+    #[test]
+    fn single_crate_package_and_manifest_format_is_unchanged() {
+        let mir = Digest::of(b"single-crate-mir");
+        let translator = "1".repeat(64);
+        let manifest = "[rs]\nexports = [\"demo::f\"]\n".to_owned();
+        let made = Made {
+            files: vec![
+                ("api.rs".to_owned(), "pub fn f() {}\n".to_owned()),
+                ("lib.rs".to_owned(), "mod api;\n".to_owned()),
+                ("mir.map".to_owned(), "1:1\n".to_owned()),
+            ],
+            mir,
+            manifest: manifest.clone(),
+        };
+        let files = packaged(made, &translator).expect("single-crate package");
+        let names: Vec<_> = files.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["api.rs", "lib.rs", "snek.toml", "manifest.sha256"]);
+
+        let banner = format!("// Generated by snek from proven Rattle MIR {mir} — do not edit.\n");
+        let expected_api = format!("{banner}pub fn f() {{}}\n");
+        let expected_lib = format!(
+            "{banner}// snek-rpkg-sha256: {mir}\n// snek-translator-sha256: {translator}\nmod api;\n"
+        );
+        let expected_manifest = format!(
+            "{}  api.rs\n{}  lib.rs\n{}  snek.toml\n",
+            Digest::of(expected_api.as_bytes()),
+            Digest::of(expected_lib.as_bytes()),
+            Digest::of(manifest.as_bytes()),
+        );
+        assert_eq!(files[0].1, expected_api);
+        assert_eq!(files[1].1, expected_lib);
+        assert_eq!(files[2].1, manifest);
+        assert_eq!(files[3].1, expected_manifest);
+    }
+
+    fn write_member(root: &Path, rel: &str, manifest: &str, mir: Option<Digest>) -> LibraryMember {
+        let folder = root.join(rel);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("snek.toml"), manifest).unwrap();
+        if let Some(mir) = mir {
+            let sources = format!("{}  {rel}/src/lib.rt\n", Digest::of(b"pub fn f() {}\n"));
+            let rpkg = format!(
+                "{mir}  rpkg.json\n{}  sources.sha256\n",
+                Digest::of(sources.as_bytes())
+            );
+            fs::create_dir_all(folder.join("mir")).unwrap();
+            fs::write(folder.join("mir/sources.sha256"), sources).unwrap();
+            fs::write(folder.join("mir/rpkg.sha256"), rpkg).unwrap();
+        }
+        LibraryMember {
+            name: rel.rsplit('/').next().unwrap().to_owned(),
+            folder,
+            manifest: manifest.to_owned(),
+            mir,
+        }
+    }
+
+    #[test]
+    fn library_package_records_all_members_and_conditional_banners() {
+        let root = tempfile::tempdir().unwrap();
+        let pkg = root.path();
+        fs::write(
+            pkg.join("Cargo.toml"),
+            "[package]\nname = \"combo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .unwrap();
+        let lib_toml = b"name = \"combo\"\n[[crates]]\ncrate = \"b\"\n[[crates]]\ncrate = \"a\"\n";
+        fs::write(pkg.join("library.toml"), lib_toml).unwrap();
+
+        let mir_a = Digest::of(b"mir-a");
+        let mir_b = Digest::of(b"mir-b");
+        let translator = "2".repeat(64);
+        let a = write_member(pkg, "rattle/a", "[rs]\nexports = [\"a::f\"]\n", Some(mir_a));
+        let b = write_member(pkg, "rattle/b", "[rs]\nexports = [\"b::g\"]\n", Some(mir_b));
+        let made = MadeLibrary {
+            name: "combo".into(),
+            library_manifest: lib_toml.to_vec(),
+            files: vec![
+                ("lib.rs".into(), "mod api;\n".into()),
+                ("api.rs".into(), "pub mod a {}\n".into()),
+                ("mir.map".into(), "ignored\n".into()),
+            ],
+            // Deliberately unsorted to verify deterministic output ordering.
+            members: vec![b, a],
+        };
+        let packaged = packaged_library(pkg, made, &translator).expect("clean library");
+        let lib_rs = &packaged
+            .files
+            .iter()
+            .find(|(name, _)| name == "lib.rs")
+            .unwrap()
+            .1;
+        let api_rs = &packaged
+            .files
+            .iter()
+            .find(|(name, _)| name == "api.rs")
+            .unwrap()
+            .1;
+        let manifest_sha = &packaged
+            .files
+            .iter()
+            .find(|(name, _)| name == MANIFEST)
+            .unwrap()
+            .1;
+        assert!(!lib_rs.contains("conditional"), "{lib_rs}");
+        assert!(!api_rs.contains("conditional"), "{api_rs}");
+        assert!(
+            lib_rs.contains(&format!(
+                "// snek-member: a rattle/a {mir_a}\n// snek-member: b rattle/b {mir_b}\n"
+            )),
+            "{lib_rs}"
+        );
+        assert!(manifest_sha.contains("  api.rs\n"), "{manifest_sha}");
+        assert!(manifest_sha.contains("  lib.rs\n"), "{manifest_sha}");
+        assert!(manifest_sha.contains("  library.toml\n"), "{manifest_sha}");
+        assert!(
+            manifest_sha.contains("  rattle/a/mir/rpkg.sha256\n"),
+            "{manifest_sha}"
+        );
+        assert!(
+            manifest_sha.contains("  rattle/a/mir/sources.sha256\n"),
+            "{manifest_sha}"
+        );
+        assert!(
+            manifest_sha.contains("  rattle/a/snek.toml\n"),
+            "{manifest_sha}"
+        );
+        assert!(
+            manifest_sha.contains("  rattle/b/mir/rpkg.sha256\n"),
+            "{manifest_sha}"
+        );
+        assert!(!manifest_sha.contains("mir.map"), "{manifest_sha}");
+
+        // Stray undeclared stand-ins.axioms fails closed.
+        fs::write(pkg.join("rattle/a/stand-ins.axioms"), "axiom\n").unwrap();
+        let a_stray = write_member(pkg, "rattle/a", "[rs]\nexports = [\"a::f\"]\n", Some(mir_a));
+        let err = packaged_library(
+            pkg,
+            MadeLibrary {
+                name: "combo".into(),
+                library_manifest: lib_toml.to_vec(),
+                files: vec![("lib.rs".into(), "mod api;\n".into())],
+                members: vec![a_stray],
+            },
+            &translator,
+        )
+        .err()
+        .expect("stray stand-ins.axioms must fail");
+        assert!(
+            err.to_string().contains("declares no [rs.stand-ins]"),
+            "{err}"
+        );
+
+        // Stand-ins on one member + foreign imports on another marks ALL generated files
+        // conditional and names both members, their declarations, and their axiom files.
+        let a_standin = write_member(
+            pkg,
+            "rattle/a",
+            "[rs]\nexports = [\"a::f\"]\n[rs.stand-ins]\nclock = \"stand_ins::clock\"\n",
+            Some(mir_a),
+        );
+        let b_imports = write_member(
+            pkg,
+            "rattle/b",
+            "[c]\nexports = {}\n[c.imports]\n\"b::ext\" = \"c_ext\"\n",
+            Some(mir_b),
+        );
+        // Missing imports.axioms fails closed.
+        let err = packaged_library(
+            pkg,
+            MadeLibrary {
+                name: "combo".into(),
+                library_manifest: lib_toml.to_vec(),
+                files: vec![("lib.rs".into(), "mod api;\n".into())],
+                members: vec![
+                    LibraryMember {
+                        name: a_standin.name.clone(),
+                        folder: a_standin.folder.clone(),
+                        manifest: a_standin.manifest.clone(),
+                        mir: a_standin.mir,
+                    },
+                    LibraryMember {
+                        name: b_imports.name.clone(),
+                        folder: b_imports.folder.clone(),
+                        manifest: b_imports.manifest.clone(),
+                        mir: b_imports.mir,
+                    },
+                ],
+            },
+            &translator,
+        )
+        .err()
+        .expect("missing imports.axioms must fail");
+        assert!(err.to_string().contains("imports.axioms"), "{err}");
+
+        fs::write(pkg.join("rattle/b/imports.axioms"), "axiom b::ext\n").unwrap();
+        let cond = packaged_library(
+            pkg,
+            MadeLibrary {
+                name: "combo".into(),
+                library_manifest: lib_toml.to_vec(),
+                files: vec![
+                    ("api.rs".into(), "pub mod a {}\n".into()),
+                    ("lib.rs".into(), "mod api;\n".into()),
+                ],
+                members: vec![a_standin, b_imports],
+            },
+            &translator,
+        )
+        .expect("conditional library");
+        for (name, text) in &cond.files {
+            if name.ends_with(".rs") {
+                assert!(
+                    text.contains("conditional (stand-ins.axioms, imports.axioms)"),
+                    "{name}: {text}"
+                );
+                assert!(text.contains("a: stand-ins (clock)"), "{name}: {text}");
+                assert!(
+                    text.contains("b: foreign imports (b::ext)"),
+                    "{name}: {text}"
+                );
+            }
+        }
+        let cond_lib = &cond.files.iter().find(|(n, _)| n == "lib.rs").unwrap().1;
+        assert!(
+            cond_lib.contains("// snek-axiom: rattle/a/stand-ins.axioms\n"),
+            "{cond_lib}"
+        );
+        assert!(
+            cond_lib.contains("// snek-axiom: rattle/b/imports.axioms\n"),
+            "{cond_lib}"
+        );
+        let cond_manifest = &cond.files.iter().find(|(n, _)| n == MANIFEST).unwrap().1;
+        assert!(
+            cond_manifest.contains("  rattle/a/stand-ins.axioms\n"),
+            "{cond_manifest}"
+        );
+        assert!(
+            cond_manifest.contains("  rattle/b/imports.axioms\n"),
+            "{cond_manifest}"
+        );
+
+        // Stand-ins alone uses the exact rattle_lower::stand_ins::CONDITIONAL wording.
+        let a_only = write_member(
+            pkg,
+            "rattle/a",
+            "[rs]\nexports = [\"a::f\"]\n[rs.stand-ins]\nclock = \"stand_ins::clock\"\n",
+            Some(mir_a),
+        );
+        let stand_in_only = packaged_library(
+            pkg,
+            MadeLibrary {
+                name: "combo".into(),
+                library_manifest: lib_toml.to_vec(),
+                files: vec![("lib.rs".into(), "mod api;\n".into())],
+                members: vec![a_only],
+            },
+            &translator,
+        )
+        .expect("stand-in only");
+        assert!(stand_in_only.files[0].1.contains(CONDITIONAL));
+
+        // `[foreign]` on a member also marks the library conditional and hashes its axioms file.
+        let c_foreign = write_member(
+            pkg,
+            "rattle/c",
+            "[foreign]\nimage = \"link.sh\"\nsources = []\naxioms = \"c.axioms\"\nstack = 4096\n",
+            Some(mir_a),
+        );
+        fs::write(pkg.join("rattle/c/c.axioms"), "axiom c::f\n").unwrap();
+        let foreign_pkg = packaged_library(
+            pkg,
+            MadeLibrary {
+                name: "combo".into(),
+                library_manifest: lib_toml.to_vec(),
+                files: vec![("lib.rs".into(), "mod api;\n".into())],
+                members: vec![c_foreign],
+            },
+            &translator,
+        )
+        .expect("foreign member");
+        assert!(foreign_pkg.files[0].1.contains("conditional (foreign)"));
+        assert!(foreign_pkg.files[0].1.contains("c: foreign (c.axioms)"));
+        assert!(
+            foreign_pkg.files[0]
+                .1
+                .contains("// snek-axiom: rattle/c/c.axioms\n")
+        );
+    }
+
+    #[test]
+    fn library_package_refuses_member_outside_cargo_package_and_duplicates() {
+        let root = tempfile::tempdir().unwrap();
+        let pkg = root.path().join("pkg");
+        fs::create_dir_all(&pkg).unwrap();
+        fs::write(
+            pkg.join("Cargo.toml"),
+            "[package]\nname = \"pkg\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .unwrap();
+        fs::write(pkg.join("library.toml"), "name = \"pkg\"\n").unwrap();
+        let mir = Digest::of(b"mir");
+        let outside = write_member(
+            root.path(),
+            "rattle/outside",
+            "[rs]\nexports = [\"outside::f\"]\n",
+            Some(mir),
+        );
+        let err = packaged_library(
+            &pkg,
+            MadeLibrary {
+                name: "pkg".into(),
+                library_manifest: b"name = \"pkg\"\n".to_vec(),
+                files: vec![("lib.rs".into(), "mod api;\n".into())],
+                members: vec![outside],
+            },
+            &"3".repeat(64),
+        )
+        .err()
+        .expect("member outside Cargo package must fail");
+        assert!(err.to_string().contains("outside Cargo package"), "{err}");
+
+        let dup_one = write_member(&pkg, "rattle/a", "[rs]\nexports = [\"a::f\"]\n", Some(mir));
+        let dup_two = LibraryMember {
+            name: "a".into(),
+            folder: dup_one.folder.clone(),
+            manifest: dup_one.manifest.clone(),
+            mir: Some(mir),
+        };
+        let err = packaged_library(
+            &pkg,
+            MadeLibrary {
+                name: "pkg".into(),
+                library_manifest: b"name = \"pkg\"\n".to_vec(),
+                files: vec![("lib.rs".into(), "mod api;\n".into())],
+                members: vec![dup_one, dup_two],
+            },
+            &"3".repeat(64),
+        )
+        .err()
+        .expect("duplicate member must fail");
+        assert!(err.to_string().contains("more than once"), "{err}");
     }
 }
