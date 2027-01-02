@@ -16,7 +16,7 @@ Non-goals: bumping `RULES = 4` or modifying `Lock::new` / glue `contract_hash` d
 ## Plan
 
 Decided 2027-01-02 (Orchestrator, `/quest-import` for [`#1039`](https://github.com/kixel-ai/snek/issues/1039)):
-- ✅ Plan as an `[S]` quest in `m13` sequenced behind [`fix-ffi-cpp-and-kotlin-hygiene.md`](/quest/m9/fix-ffi-cpp-and-kotlin-hygiene.md) ([PR #1016](https://github.com/kixel-ai/snek/pull/1016)), reusing existing `Surface::AsC { lacks, has }` with fail-closed comparison and a one-time `--lock --breaking` refresh of committed `api.json` files: PR `#1016` actively edits `snek-ffi/src/kotlin.rs` (`fn parameter` and reserved names), `Surface::AsC.has` already stores per-language item overrides while keeping `Lock::new` / `RULES = 4` / `contract_hash` untouched, and zero `*-ffi-v*` release tags exist in `kixel-ai/snek` or `moq-dev/{moq,kodecs,metrics}` (and root `snek.toml` has no `[release.ffi]`). Capturing emitted parameter names, Kotlin record/variant fields, and renamed Kotlin/Python item names together migrates committed locks once (rejected: adding a versioned `Surface` variant with a raw-vs-raw legacy fallback, which fails open on generator-only breaks like PR `#1016` and adds speculative schema/migration machinery for nonexistent `*-ffi-v*` tags; immediate `[XS]` fix colliding with PR `#1016`; bloating reviewed `m9` PR `#1016`; closing a real semver-gating soundness gap).
+- ✅ Plan as an `[S]` quest in `m13` sequenced behind `fix-ffi-cpp-and-kotlin-hygiene.md` ([PR #1016](https://github.com/kixel-ai/snek/pull/1016)), reusing existing `Surface::AsC { lacks, has }` with fail-closed comparison and a one-time `--lock --breaking` refresh of committed `api.json` files: PR `#1016` actively edits `snek-ffi/src/kotlin.rs` (`fn parameter` and reserved names), `Surface::AsC.has` already stores per-language item overrides while keeping `Lock::new` / `RULES = 4` / `contract_hash` untouched, and zero `*-ffi-v*` release tags exist in `kixel-ai/snek` or `moq-dev/{moq,kodecs,metrics}` (and root `snek.toml` has no `[release.ffi]`). Capturing emitted parameter names, Kotlin record/variant fields, and renamed Kotlin/Python item names together migrates committed locks once (rejected: adding a versioned `Surface` variant with a raw-vs-raw legacy fallback, which fails open on generator-only breaks like PR `#1016` and adds speculative schema/migration machinery for nonexistent `*-ffi-v*` tags; immediate `[XS]` fix colliding with PR `#1016`; bloating reviewed `m9` PR `#1016`; closing a real semver-gating soundness gap).
 
 Verified baseline on `main`:
 - [`snek-ffi/src/lock.rs:1-9`](/snek-ffi/src/lock.rs#L1-L9), [`21`](/snek-ffi/src/lock.rs#L21), [`54-78`](/snek-ffi/src/lock.rs#L54-L78), [`88-131`](/snek-ffi/src/lock.rs#L88-L131), [`179-243`](/snek-ffi/src/lock.rs#L179-L243), [`344-377`](/snek-ffi/src/lock.rs#L344-L377), and [`446-539`](/snek-ffi/src/lock.rs#L446-L539): `Lock` (`RULES = 4`) and `Surface` both use `#[serde(deny_unknown_fields)]`. `Lock::of` builds `base = items(&lock.api, None)` and `native()` diffs `Surface::AsC { lacks, has }` against `items()` using raw Rattle IR `&it.name` parameters (`lock.rs:449`) and fields (`lock.rs:463`) for both `Language::Python` and `Language::Kotlin`.
@@ -47,10 +47,6 @@ Implementation steps:
 5. **Verification (proven vs tested):**
    - **Proven (64-bit Rattle MIR) / SMT-validated (`mir2llvm-tv`):** unchanged (`Lock::new`, `RULES = 4`, `contract_hash`, and generated glue crates are untouched).
    - **Tested only:** `cargo test -p snek-ffi -p snek` (including `snek-ffi/tests/committed.rs` `locks` and `glue`), `just fix`, `python3 docs/catalog.py --check`, and `nix develop --command quest gate just ci`.
-
-## Required
-
-- [Harden C++ callback fallback exhaustiveness and Kotlin reserved/pack checks](/quest/m9/fix-ffi-cpp-and-kotlin-hygiene.md) - PR #1016 modifies `snek-ffi/src/kotlin.rs` parameter escaping and reserved names; sequence lock-schema tracking after it lands
 
 ## Closes
 
