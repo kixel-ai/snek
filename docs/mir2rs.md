@@ -432,7 +432,7 @@ boundary::price(weight);
 ```
 
 - **The crate that declares a type says what it is**: its fields, its docs, and whether it has an invariant or a destructor.
-- **It is one type in each generated crate that uses it.** Two generated crates each have their own, which Rust doesn't mix. [A library of several crates](snek-ffi.md#a-library-of-several-crates) is one generated crate, so there they share it.
+- **It is one type in each generated crate that uses it.** Two generated crates each have their own, which Rust doesn't mix. [A library of several crates](snek-ffi.md#a-library-of-several-crates) is one generated crate, so there they share it, and [`snek rs materialize` / `verify-package`](proving.md#a-proven-crate-on-cratesio) package a `library.toml` folder into one offline-verifiable Rust crate.
 - **An alias stands for the type behind it**, as Rattle's compiler resolves it, also if it takes arguments: `Result<Route>` of [`aliases.rt`](../rattle/boundary/src/aliases.rt) is a `Result<Route, (u16, bool)>` in Rust. So does a callback that takes one. What we refuse of a type, we refuse behind an alias too, by its own name: `Raw` there is a `*const u8`.
 - **Refused, by name:** a type of a crate that a [stand-in](#stand-ins) replaces, one with generic arguments, one that its crate doesn't make public, and two types with one name in one module of a generated crate, unless [`[rs.types]`](#types-of-one-name) gives them others.
 

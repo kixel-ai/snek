@@ -3,7 +3,7 @@
 use crate::mir::{self, Kind, Mirs};
 use crate::repo::Repo;
 use crate::store::Limits;
-use anyhow::{Context, Result, anyhow, bail, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use clap::{Args, Subcommand};
 use mir2rs::Goal;
 use rattle_lower::library::{Library, MANIFEST};
@@ -162,37 +162,47 @@ pub fn run(task: Task, limits: Limits) -> Result<()> {
         },
         Task::Materialize { program } => {
             let (manifest, repo) = open()?;
-            let Target::Crate { folder } = target(&repo, &manifest, &program)? else {
-                bail!(
-                    "{program} is a library.toml folder; snek rs materialize only accepts a single crate"
-                )
-            };
-            let target = Target::Crate { folder };
+            let target = target(&repo, &manifest, &program)?;
+            if let Target::Library { folder, .. } = &target {
+                ensure_library_members_local(&manifest, folder)?;
+                check_library_package_layout(&repo, &manifest, folder)?;
+            }
             stage_generated(&repo, &manifest, &target)?;
-            let Target::Crate { folder } = target else {
-                unreachable!()
+            fresh_target(&repo, &manifest, &target)?;
+            let out = match target {
+                Target::Crate { folder } => {
+                    let made = rust(&folder, &program, Goal::Speed, None, Some(limits))?;
+                    package::materialize(&folder, &package::packaged(made, TRANSLATOR)?)?
+                }
+                Target::Library { folder, .. } => {
+                    let made = library_made(&folder, Goal::Speed, Some(limits))?;
+                    let packaged = package::packaged_library(&folder, made, TRANSLATOR)?;
+                    package::materialize(&folder, &packaged.files)?
+                }
             };
-            crate::ensure_named_fresh(&repo, &manifest, std::slice::from_ref(&program))?;
-            let made = rust(&folder, &program, Goal::Speed, None, Some(limits))?;
-            let out = package::materialize(&folder, &package::packaged(made, TRANSLATOR)?)?;
             println!("wrote {}", shown(&out, &repo.root));
             Ok(())
         }
         Task::VerifyPackage { program } => {
             let (manifest, repo) = open()?;
-            let Target::Crate { folder } = target(&repo, &manifest, &program)? else {
-                bail!(
-                    "{program} is a library.toml folder; snek rs verify-package only accepts a single crate"
-                )
-            };
-            let target = Target::Crate { folder };
+            let target = target(&repo, &manifest, &program)?;
+            if let Target::Library { folder, .. } = &target {
+                ensure_library_members_local(&manifest, folder)?;
+                check_library_package_layout(&repo, &manifest, folder)?;
+            }
             stage_generated(&repo, &manifest, &target)?;
-            let Target::Crate { folder } = target else {
-                unreachable!()
+            fresh_target(&repo, &manifest, &target)?;
+            let size = match target {
+                Target::Crate { folder } => {
+                    let made = rust(&folder, &program, Goal::Speed, None, Some(limits))?;
+                    package::verify(&folder, &package::packaged(made, TRANSLATOR)?)?
+                }
+                Target::Library { folder, .. } => {
+                    let made = library_made(&folder, Goal::Speed, Some(limits))?;
+                    let packaged = package::packaged_library(&folder, made, TRANSLATOR)?;
+                    package::verify_library(&folder, &packaged)?
+                }
             };
-            crate::ensure_named_fresh(&repo, &manifest, std::slice::from_ref(&program))?;
-            let made = rust(&folder, &program, Goal::Speed, None, Some(limits))?;
-            let size = package::verify(&folder, &package::packaged(made, TRANSLATOR)?)?;
             println!(
                 "tested the package of {program}, which has {size} bytes, without snek. This proves nothing"
             );
@@ -491,6 +501,7 @@ fn target(repo: &Repo, manifest: &Manifest, program: &str) -> Result<Target> {
 
 #[derive(Deserialize)]
 struct LibraryManifest {
+    name: String,
     crates: Vec<ListedCrate>,
 }
 
@@ -500,41 +511,105 @@ struct ListedCrate {
     name: String,
 }
 
+/// Refuse `[external]` crates listed directly in `library.toml` with a clear diagnostic.
+/// Local member crates may still depend on `[external]` crates through their own `deps`.
+fn ensure_library_members_local(manifest: &Manifest, folder: &Path) -> Result<()> {
+    let manifest_path = folder.join(MANIFEST);
+    let text = fs::read_to_string(&manifest_path)
+        .with_context(|| format!("can't read {}", manifest_path.display()))?;
+    let listed: LibraryManifest =
+        toml::from_str(&text).with_context(|| format!("can't read {}", manifest_path.display()))?;
+    for member in &listed.crates {
+        let normalized = snek_manifest::normalize_name(&member.name)
+            .map_err(|error| anyhow!("{}: {error}", manifest_path.display()))?;
+        let is_external = manifest.root().external.contains_key(&member.name)
+            || manifest.root().external.contains_key(&normalized);
+        ensure!(
+            !is_external,
+            "`{}` is an [external] crate; library.toml can only list local crates (member crates may still depend on [external] crates via deps)",
+            member.name
+        );
+    }
+    Ok(())
+}
+
+/// Validate Cargo package ownership and member containment before staging, freshness, or MIR
+/// translation so misconfigured layouts fail closed immediately without requiring fetched MIRs.
+fn check_library_package_layout(repo: &Repo, manifest: &Manifest, folder: &Path) -> Result<()> {
+    let manifest_path = folder.join(MANIFEST);
+    let text = fs::read_to_string(&manifest_path)
+        .with_context(|| format!("can't read {}", manifest_path.display()))?;
+    let listed: LibraryManifest =
+        toml::from_str(&text).with_context(|| format!("can't read {}", manifest_path.display()))?;
+    let mut members = Vec::with_capacity(listed.crates.len());
+    for member in listed.crates {
+        let member_folder = repo.folder(manifest.folder(&member.name)?);
+        members.push((member.name, member_folder));
+    }
+    package::check_library_layout(folder, &members)
+}
+
 struct LibraryCrate {
     name: String,
+    folder: PathBuf,
     manifest: Vec<u8>,
     mir: Option<Digest>,
     trusted: String,
 }
 
+/// The files that `mir2rs` writes for a `library.toml` folder, and every member crate they are of.
+pub(crate) struct MadeLibrary {
+    pub(crate) name: String,
+    pub(crate) library_manifest: Vec<u8>,
+    pub(crate) files: cache::Files,
+    pub(crate) members: Vec<LibraryMember>,
+}
+
+pub(crate) struct LibraryMember {
+    pub(crate) name: String,
+    pub(crate) folder: PathBuf,
+    pub(crate) manifest: String,
+    pub(crate) mir: Option<Digest>,
+}
+
 /// Read the bytes that decide a library translation, resolving every listed crate before invoking
 /// `Library::read`. A listed crate may lack its own MIR when another proof contains its items.
-fn library_inputs(folder: &Path) -> Result<(Vec<u8>, Vec<LibraryCrate>)> {
+fn library_inputs(folder: &Path) -> Result<(String, Vec<u8>, Vec<LibraryCrate>)> {
     let manifest_path = folder.join(MANIFEST);
     let library = fs::read(&manifest_path)
         .with_context(|| format!("can't read {}", manifest_path.display()))?;
     let listed: LibraryManifest = toml::from_slice(&library)
         .with_context(|| format!("can't read {}", manifest_path.display()))?;
     let mut crates = Vec::with_capacity(listed.crates.len());
+    let mut seen = std::collections::BTreeSet::new();
     for listed in listed.crates {
-        let folder = rattle_lower::library::config::named(folder, &listed.name)
+        let normalized = snek_manifest::normalize_name(&listed.name)
+            .map_err(|error| anyhow!("{}: {error}", manifest_path.display()))?;
+        ensure!(
+            seen.insert(normalized),
+            "{} lists `{}` more than once",
+            manifest_path.display(),
+            listed.name
+        );
+        let member_folder = rattle_lower::library::config::named(folder, &listed.name)
             .map_err(|error| anyhow!(error))?;
-        let manifest_path = folder.join("snek.toml");
+        let manifest_path = member_folder.join("snek.toml");
         let manifest = fs::read(&manifest_path)
             .with_context(|| format!("can't read {}", manifest_path.display()))?;
-        let hash = folder.join("mir").join(mir::HASH_FILE);
+        let hash = member_folder.join("mir").join(mir::HASH_FILE);
         let mir = hash
             .is_file()
-            .then(|| mir::committed(&folder))
+            .then(|| mir::committed(&member_folder))
             .transpose()?;
         crates.push(LibraryCrate {
             name: listed.name,
+            folder: member_folder.clone(),
             manifest,
             mir,
-            trusted: trusted(&folder)?,
+            trusted: trusted(&member_folder)?,
         });
     }
-    Ok((library, crates))
+    Ok((listed.name, library, crates))
 }
 
 fn library_key(library: &[u8], crates: &[LibraryCrate], goal: Goal) -> Digest {
@@ -565,12 +640,37 @@ fn library_key(library: &[u8], crates: &[LibraryCrate], goal: Goal) -> Digest {
 
 /// The files that `mir2rs` writes for a `library.toml` folder, with one cache entry for all crates.
 fn library_rust(folder: &Path, goal: Goal, limits: Option<Limits>) -> Result<cache::Files> {
-    let (library_manifest, crates) = library_inputs(folder)?;
+    Ok(library_made(folder, goal, limits)?.files)
+}
+
+fn library_made(folder: &Path, goal: Goal, limits: Option<Limits>) -> Result<MadeLibrary> {
+    let (name, library_manifest, crates) = library_inputs(folder)?;
     let key = library_key(&library_manifest, &crates, goal);
     let own = crate::cache()?;
     let cache = cache::Cache::new(&own);
+    let to_members = |crates: Vec<LibraryCrate>| -> Result<Vec<LibraryMember>> {
+        crates
+            .into_iter()
+            .map(|it| {
+                let manifest = String::from_utf8(it.manifest).with_context(|| {
+                    format!("{} isn't UTF-8", it.folder.join("snek.toml").display())
+                })?;
+                Ok(LibraryMember {
+                    name: it.name,
+                    folder: it.folder,
+                    manifest,
+                    mir: it.mir,
+                })
+            })
+            .collect()
+    };
     if let Some(files) = cache.get(key) {
-        return Ok(files);
+        return Ok(MadeLibrary {
+            name,
+            library_manifest,
+            files,
+            members: to_members(crates)?,
+        });
     }
     let mirs = Mirs::new(&own, Kind::Mir);
     let missing: Vec<_> = crates
@@ -594,7 +694,7 @@ fn library_rust(folder: &Path, goal: Goal, limits: Option<Limits>) -> Result<cac
         .map(|(name, text)| (name.to_owned(), text))
         .collect();
     // An edit meanwhile leaves it open which files these are of.
-    let (again, crates_again) = library_inputs(folder)?;
+    let (_, again, crates_again) = library_inputs(folder)?;
     ensure!(
         library_key(&again, &crates_again, goal) == key,
         "{} changed meanwhile",
@@ -604,7 +704,12 @@ fn library_rust(folder: &Path, goal: Goal, limits: Option<Limits>) -> Result<cac
     if let Some(limits) = limits {
         cache.tidy(limits)?;
     }
-    Ok(files)
+    Ok(MadeLibrary {
+        name,
+        library_manifest,
+        files,
+        members: to_members(crates)?,
+    })
 }
 
 /// What else decides whether a crate has a translation: the contracts of its stand-ins, and which crates are `model-only`. An edit of

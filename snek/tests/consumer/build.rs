@@ -8,9 +8,6 @@ fn main() {
         "cargo::rustc-check-cfg=cfg(rattle_packaged)",
         "cargo::rustc-check-cfg=cfg(mir2rs_scalar)",
         "cargo::rustc-check-cfg=cfg(mir2rs_test_sets)",
-        "cargo::rerun-if-changed=snek.toml",
-        "cargo::rerun-if-changed=mir/rpkg.sha256",
-        "cargo::rerun-if-changed=mir/sources.sha256",
         "cargo::rerun-if-env-changed=PATH",
         "cargo::rerun-if-env-changed=XDG_CACHE_HOME",
         "cargo::rerun-if-env-changed=SNEK_ALLOW_MATERIALIZED",
@@ -19,11 +16,29 @@ fn main() {
     }
     let manifest_dir = env::var("CARGO_MANIFEST_DIR").unwrap();
     let here = Path::new(&manifest_dir);
-    let name = package_name(here);
+    let is_library = here.join("library.toml").is_file();
+    let name = if is_library {
+        println!("cargo::rerun-if-changed=library.toml");
+        library_target(here)
+    } else {
+        for line in [
+            "cargo::rerun-if-changed=snek.toml",
+            "cargo::rerun-if-changed=mir/rpkg.sha256",
+            "cargo::rerun-if-changed=mir/sources.sha256",
+        ] {
+            println!("{line}");
+        }
+        package_name(here)
+    };
     let executable = format!("snek{}", env::consts::EXE_SUFFIX);
     watch_executable(&executable);
-    watch_sources(here);
-    if here.join(GENERATED).is_dir() {
+    let is_materialized = here.join(GENERATED).is_dir();
+    if is_library {
+        watch_library_sources(here, !is_materialized);
+    } else {
+        watch_sources(here);
+    }
+    if is_materialized {
         println!("cargo::rerun-if-changed={GENERATED}");
         if !here.join("Cargo.toml.orig").exists()
             && env::var("SNEK_ALLOW_MATERIALIZED").ok().as_deref() != Some("1")
@@ -33,7 +48,12 @@ fn main() {
             );
         }
         println!("cargo::rustc-cfg=rattle_packaged");
-        if let Err(why) = check(here) {
+        let checked = if is_library {
+            check_library(here)
+        } else {
+            check(here)
+        };
+        if let Err(why) = checked {
             panic!(
                 "src/generated is stale: {why}. Run `snek rs materialize {name}` or delete src/generated"
             );
@@ -99,6 +119,135 @@ fn watch_sources(here: &Path) {
         if candidate.is_file() || candidate.is_dir() {
             println!("cargo::rerun-if-changed={}", candidate.display());
         }
+    }
+}
+
+fn library_repo_root(here: &Path) -> Option<&Path> {
+    here.ancestors().find(|it| it.join("snek.toml").is_file())
+}
+
+fn library_target(here: &Path) -> String {
+    if let Some(root) = library_repo_root(here)
+        && let Ok(rel) = here.strip_prefix(root)
+    {
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        return if rel.is_empty() { ".".to_owned() } else { rel };
+    }
+    let text = fs::read_to_string(here.join("library.toml")).unwrap_or_default();
+    for line in text.lines() {
+        let trimmed = strip_toml_comment(line).trim();
+        if trimmed.starts_with('[') {
+            break;
+        }
+        if let Some(rest) = trimmed.strip_prefix("name") {
+            let rest = rest.trim_start();
+            if let Some(rest) = rest.strip_prefix('=')
+                && let Some(value) = parse_toml_string(rest.trim())
+            {
+                return value;
+            }
+        }
+    }
+    here.file_name().unwrap().to_string_lossy().into_owned()
+}
+
+fn watch_library_sources(here: &Path, is_checkout: bool) {
+    let root = (!here.join("Cargo.toml.orig").exists())
+        .then(|| library_repo_root(here))
+        .flatten();
+    if let Some(root) = root {
+        println!(
+            "cargo::rerun-if-changed={}",
+            root.join("snek.toml").display()
+        );
+    }
+    let mut member_dirs = Vec::new();
+    collect_member_dirs(here, here, &mut member_dirs);
+    if is_checkout {
+        let library_text = fs::read_to_string(here.join("library.toml"))
+            .unwrap_or_else(|error| panic!("can't read library.toml: {error}"));
+        let declared = parse_library_crates(&library_text)
+            .unwrap_or_else(|error| panic!("invalid library.toml: {error}"));
+        let found: std::collections::BTreeSet<String> = member_dirs
+            .iter()
+            .filter_map(|dir| dir.file_name()?.to_str())
+            .map(|name| name.replace('-', "_"))
+            .collect();
+        let missing: Vec<_> = declared
+            .iter()
+            .filter(|name| !found.contains(*name))
+            .cloned()
+            .collect();
+        if !missing.is_empty() {
+            panic!(
+                "library.toml lists member crate(s) not found inside {}: {} (all member crates must live inside the Cargo package directory so Cargo watches and packs them)",
+                here.display(),
+                missing.join(", ")
+            );
+        }
+    }
+    for dir in member_dirs {
+        println!(
+            "cargo::rerun-if-changed={}",
+            dir.join("snek.toml").display()
+        );
+        for file in [
+            "mir/rpkg.sha256",
+            "mir/sources.sha256",
+            "stand-ins.axioms",
+            "imports.axioms",
+        ] {
+            let path = dir.join(file);
+            if path.is_file() {
+                println!("cargo::rerun-if-changed={}", path.display());
+            }
+        }
+        for part in ["src", "specs", "lemmas", "proofs"] {
+            if dir.join(part).is_dir() {
+                println!("cargo::rerun-if-changed={}", dir.join(part).display());
+            }
+        }
+        if let Some(root) = root {
+            let text = fs::read_to_string(dir.join("mir/sources.sha256")).unwrap_or_default();
+            for line in text.lines() {
+                let Some((_, path)) = line.split_once("  ") else {
+                    continue;
+                };
+                if path.contains(':') || path.starts_with("SNEK_") || path == "snek.toml" {
+                    continue;
+                }
+                let candidate = root.join(path);
+                if candidate.is_file() || candidate.is_dir() {
+                    println!("cargo::rerun-if-changed={}", candidate.display());
+                }
+            }
+        }
+    }
+}
+
+fn collect_member_dirs(root: &Path, dir: &Path, found: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if !kind.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if name.starts_with('.') || matches!(name, "target" | "generated") {
+            continue;
+        }
+        if path != root && path.join("snek.toml").is_file() {
+            found.push(path.clone());
+        }
+        collect_member_dirs(root, &path, found);
     }
 }
 
@@ -194,7 +343,423 @@ fn header(root: &str, key: &str) -> Result<String, String> {
         .ok_or_else(|| format!("its lib.rs has no {key}"))
 }
 
+fn headers(root: &str, key: &str) -> Vec<String> {
+    root.lines()
+        .take_while(|it| it.starts_with("// "))
+        .filter_map(|it| {
+            it.strip_prefix("// ")?
+                .strip_prefix(key)?
+                .strip_prefix(": ")
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+fn is_sha256_hex(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|it| it.is_ascii_digit() || (b'a'..=b'f').contains(&it))
+}
+
+fn is_safe_rel_path(path: &str) -> bool {
+    !path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains(['\\', '\0', '\n', '\r'])
+        && path
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+fn strip_toml_comment(line: &str) -> &str {
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+    for (idx, ch) in line.char_indices() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+        } else if in_single {
+            if ch == '\'' {
+                in_single = false;
+            }
+        } else if ch == '"' {
+            in_double = true;
+        } else if ch == '\'' {
+            in_single = true;
+        } else if ch == '#' {
+            return &line[..idx];
+        }
+    }
+    line
+}
+
+fn parse_toml_string(raw: &str) -> Option<String> {
+    if let Some(inner) = raw.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+        if inner.contains(['"', '\\']) {
+            return None;
+        }
+        return Some(inner.to_owned());
+    }
+    if let Some(inner) = raw.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+        if inner.contains('\'') {
+            return None;
+        }
+        return Some(inner.to_owned());
+    }
+    None
+}
+
+fn parse_library_crates(text: &str) -> Result<std::collections::BTreeSet<String>, String> {
+    let mut crates = std::collections::BTreeSet::new();
+    let mut in_crate = false;
+    for line in text.lines() {
+        let trimmed = strip_toml_comment(line).trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed == "[[crates]]" {
+            in_crate = true;
+            continue;
+        }
+        if trimmed.starts_with('[') {
+            in_crate = false;
+            continue;
+        }
+        if in_crate {
+            let Some(rest) = trimmed.strip_prefix("crate") else {
+                continue;
+            };
+            let rest = rest.trim_start();
+            let Some(rest) = rest.strip_prefix('=') else {
+                continue;
+            };
+            let raw = parse_toml_string(rest.trim()).ok_or_else(|| {
+                format!("library.toml has an unsupported crate entry `{trimmed}`")
+            })?;
+            let normalized = raw.replace('-', "_");
+            if normalized.is_empty() {
+                return Err("library.toml has an empty crate name".into());
+            }
+            if !crates.insert(normalized.clone()) {
+                return Err(format!("library.toml lists `{normalized}` more than once"));
+            }
+        }
+    }
+    if crates.is_empty() {
+        return Err("library.toml lists no member crates".into());
+    }
+    Ok(crates)
+}
+
+fn check_library(here: &Path) -> Result<(), String> {
+    let read_bytes = |path: &str| {
+        fs::read(here.join(path)).map_err(|error| format!("can't read {path}: {error}"))
+    };
+    let read = |path: &str| {
+        fs::read_to_string(here.join(path)).map_err(|error| format!("can't read {path}: {error}"))
+    };
+
+    let root = read("src/generated/lib.rs")?;
+    let library_bytes = read_bytes("library.toml")?;
+    let library_text =
+        String::from_utf8(library_bytes.clone()).map_err(|_| "library.toml isn't UTF-8")?;
+    let library_sha = sha256(&library_bytes);
+    if header(&root, "snek-library-sha256")? != library_sha {
+        return Err("library.toml has changed since it was materialized".into());
+    }
+    let declared_crates = parse_library_crates(&library_text)?;
+
+    let member_lines = headers(&root, "snek-member");
+    if member_lines.is_empty() {
+        return Err("its lib.rs has no snek-member headers".into());
+    }
+    let mut members = Vec::with_capacity(member_lines.len());
+    let mut seen_names = std::collections::BTreeSet::new();
+    let mut seen_paths = std::collections::BTreeSet::new();
+    for line in member_lines {
+        let mut parts = line.split(' ');
+        let (Some(crate_name), Some(rel_path), Some(mir), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return Err(format!("invalid snek-member header `{line}`"));
+        };
+        if !is_safe_rel_path(rel_path) {
+            return Err(format!("invalid member path `{rel_path}`"));
+        }
+        let mir = if mir == "none" {
+            None
+        } else if is_sha256_hex(mir) {
+            Some(mir.to_owned())
+        } else {
+            return Err(format!("invalid MIR hash for member `{crate_name}`"));
+        };
+        if !seen_names.insert(crate_name.to_owned()) {
+            return Err(format!("lib.rs lists member `{crate_name}` more than once"));
+        }
+        if !seen_paths.insert(rel_path.to_owned()) {
+            return Err(format!(
+                "lib.rs lists member path `{rel_path}` more than once"
+            ));
+        }
+        members.push((crate_name.to_owned(), rel_path.to_owned(), mir));
+    }
+    if seen_names != declared_crates {
+        return Err("library.toml member crates differ from src/generated/lib.rs".into());
+    }
+    if !members.iter().any(|(_, _, mir)| mir.is_some()) {
+        return Err("src/generated/lib.rs lists no member crate with a committed MIR".into());
+    }
+
+    let mut declared_axioms = std::collections::BTreeSet::new();
+    for axiom in headers(&root, "snek-axiom") {
+        if !is_safe_rel_path(&axiom) {
+            return Err(format!("invalid axiom path `{axiom}`"));
+        }
+        if !seen_paths
+            .iter()
+            .any(|rel| axiom.starts_with(&format!("{rel}/")))
+        {
+            return Err(format!("axiom `{axiom}` is outside every listed member"));
+        }
+        if !declared_axioms.insert(axiom.clone()) {
+            return Err(format!("lib.rs lists axiom `{axiom}` more than once"));
+        }
+    }
+
+    let generated = here.join(GENERATED);
+    let manifest_text = read("src/generated/manifest.sha256")?;
+    let mut manifest = std::collections::BTreeMap::new();
+    for line in manifest_text.lines() {
+        let (hash, name) = line
+            .split_once("  ")
+            .ok_or_else(|| format!("manifest.sha256 has an invalid line `{line}`"))?;
+        if !is_sha256_hex(hash) {
+            return Err(format!("manifest.sha256 has an invalid hash for {name}"));
+        }
+        if manifest.insert(name.to_owned(), hash.to_owned()).is_some() {
+            return Err(format!("manifest.sha256 names {name} more than once"));
+        }
+    }
+
+    let mut generated_rs = std::collections::BTreeSet::new();
+    for entry in
+        fs::read_dir(&generated).map_err(|error| format!("can't read src/generated: {error}"))?
+    {
+        let entry = entry.map_err(|error| format!("can't read src/generated: {error}"))?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| "src/generated has a non-UTF-8 filename".to_owned())?;
+        let is_file = entry
+            .file_type()
+            .map_err(|error| format!("can't inspect src/generated/{name}: {error}"))?
+            .is_file();
+        if !is_file || !(name.ends_with(".rs") || name == "manifest.sha256") {
+            return Err(format!("unexpected entry in src/generated: {name}"));
+        }
+        if name != "manifest.sha256" {
+            generated_rs.insert(name);
+        }
+    }
+
+    let mut expected_keys = std::collections::BTreeSet::new();
+    for name in &generated_rs {
+        expected_keys.insert(name.clone());
+        let expected_hash = manifest
+            .get(name)
+            .ok_or_else(|| format!("manifest.sha256 lacks {name}"))?;
+        let bytes = fs::read(generated.join(name))
+            .map_err(|error| format!("can't read src/generated/{name}: {error}"))?;
+        if sha256(&bytes) != *expected_hash {
+            return Err(format!(
+                "src/generated/{name} changed since it was materialized"
+            ));
+        }
+    }
+
+    expected_keys.insert("library.toml".to_owned());
+    let expected_lib = manifest
+        .get("library.toml")
+        .ok_or("manifest.sha256 lacks library.toml")?;
+    if library_sha != *expected_lib {
+        return Err("library.toml changed since it was materialized".into());
+    }
+
+    let mut proving_sources = Vec::new();
+    let mut unproved_members = Vec::new();
+    for (crate_name, rel_path, mir_opt) in &members {
+        let member_dir = here.join(rel_path);
+        let manifest_rel = format!("{rel_path}/snek.toml");
+        println!("cargo::rerun-if-changed={manifest_rel}");
+        expected_keys.insert(manifest_rel.clone());
+        let expected_manifest = manifest
+            .get(&manifest_rel)
+            .ok_or_else(|| format!("manifest.sha256 lacks {manifest_rel}"))?;
+        let member_manifest = read_bytes(&manifest_rel)?;
+        if sha256(&member_manifest) != *expected_manifest {
+            return Err(format!("{manifest_rel} changed since it was materialized"));
+        }
+
+        for axiom_file in ["stand-ins.axioms", "imports.axioms"] {
+            let axiom_rel = format!("{rel_path}/{axiom_file}");
+            if member_dir.join(axiom_file).exists() && !declared_axioms.contains(&axiom_rel) {
+                return Err(format!(
+                    "{axiom_rel} exists on disk but is not recorded in src/generated/lib.rs"
+                ));
+            }
+        }
+
+        if let Some(mir_hex) = mir_opt {
+            let rpkg_rel = format!("{rel_path}/mir/rpkg.sha256");
+            let sources_rel = format!("{rel_path}/mir/sources.sha256");
+            println!("cargo::rerun-if-changed={rpkg_rel}");
+            println!("cargo::rerun-if-changed={sources_rel}");
+            expected_keys.insert(rpkg_rel.clone());
+            expected_keys.insert(sources_rel.clone());
+
+            let expected_rpkg = manifest
+                .get(&rpkg_rel)
+                .ok_or_else(|| format!("manifest.sha256 lacks {rpkg_rel}"))?;
+            let rpkg_bytes = read_bytes(&rpkg_rel)?;
+            if sha256(&rpkg_bytes) != *expected_rpkg {
+                return Err(format!("{rpkg_rel} changed since it was materialized"));
+            }
+            let hashes =
+                String::from_utf8(rpkg_bytes).map_err(|_| format!("{rpkg_rel} isn't UTF-8"))?;
+            let mir = hashes
+                .lines()
+                .find_map(|it| it.strip_suffix("  rpkg.json"))
+                .ok_or_else(|| format!("{rpkg_rel} has no hash of rpkg.json"))?;
+            if mir != mir_hex {
+                return Err(format!("{rpkg_rel} has the hash of another MIR"));
+            }
+
+            let expected_sources = manifest
+                .get(&sources_rel)
+                .ok_or_else(|| format!("manifest.sha256 lacks {sources_rel}"))?;
+            let sources_bytes = read_bytes(&sources_rel)?;
+            if sha256(&sources_bytes) != *expected_sources {
+                return Err(format!("{sources_rel} changed since it was materialized"));
+            }
+            let sources_hash = hashes
+                .lines()
+                .filter_map(|line| line.strip_suffix("  sources.sha256"))
+                .collect::<Vec<_>>();
+            if sources_hash.len() != 1 || sources_hash[0] != sha256(&sources_bytes) {
+                return Err(format!("{rpkg_rel} has another or no sources.sha256"));
+            }
+            let sources = String::from_utf8(sources_bytes)
+                .map_err(|_| format!("{sources_rel} isn't UTF-8"))?;
+            check_sources_for(&member_dir, &sources, Some((crate_name, rel_path)))?;
+            proving_sources.push(sources);
+        } else {
+            if member_dir.join("mir/rpkg.sha256").exists() {
+                return Err(format!(
+                    "{rel_path}/mir/rpkg.sha256 exists for member `{crate_name}` that had no MIR when materialized"
+                ));
+            }
+            unproved_members.push((crate_name.as_str(), rel_path.as_str(), member_dir));
+        }
+    }
+
+    for axiom_rel in &declared_axioms {
+        println!("cargo::rerun-if-changed={axiom_rel}");
+        expected_keys.insert(axiom_rel.clone());
+        let expected_hash = manifest
+            .get(axiom_rel)
+            .ok_or_else(|| format!("manifest.sha256 lacks {axiom_rel}"))?;
+        let bytes = read_bytes(axiom_rel)?;
+        if sha256(&bytes) != *expected_hash {
+            return Err(format!("{axiom_rel} changed since it was materialized"));
+        }
+    }
+
+    for (crate_name, rel_path, member_dir) in unproved_members {
+        let mut verified = false;
+        for sources in &proving_sources {
+            if check_sources_match(
+                member_dir.as_path(),
+                sources,
+                Some((crate_name, rel_path)),
+                true,
+            )? {
+                verified = true;
+            }
+        }
+        if !verified {
+            let local = collect_local_sources(&member_dir)?;
+            if !local.is_empty() {
+                return Err(format!(
+                    "no member mir/sources.sha256 covers source files of `{crate_name}` ({rel_path})"
+                ));
+            }
+        }
+    }
+
+    let manifest_keys: std::collections::BTreeSet<String> = manifest.keys().cloned().collect();
+    if manifest_keys != expected_keys {
+        return Err(
+            "manifest.sha256 doesn't list exactly the generated Rust files, library.toml, and member inputs"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 fn check_sources(here: &Path, text: &str) -> Result<(), String> {
+    check_sources_for(here, text, None)
+}
+
+fn check_sources_for(here: &Path, text: &str, member: Option<(&str, &str)>) -> Result<(), String> {
+    let matched = check_sources_match(here, text, member, false)?;
+    if !matched {
+        let local = collect_local_sources(here)?;
+        if !local.is_empty() {
+            return Err("mir/sources.sha256 has no source files from this package".into());
+        }
+    }
+    Ok(())
+}
+
+fn collect_local_sources(here: &Path) -> Result<std::collections::BTreeSet<String>, String> {
+    let mut local = Vec::new();
+    for part in ["src", "specs", "lemmas", "proofs"] {
+        let root = here.join(part);
+        if root.is_dir() {
+            collect_sources(&root, &mut local)?;
+        }
+    }
+    let local: std::collections::BTreeSet<_> = local
+        .iter()
+        .map(|file| {
+            file.strip_prefix(here)
+                .map(|path| path.to_string_lossy().replace('\\', "/"))
+                .map_err(|_| "a source is outside the package")
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(local
+        .into_iter()
+        .filter(|path| path != "src/lib.rs" && (path.ends_with(".rt") || path.ends_with(".antt")))
+        // Only `snek prove --tests` reads these, so the ledger lacks them.
+        .filter(|path| {
+            let path = path.strip_suffix(".antt").unwrap_or(path);
+            path.starts_with("src/") || path.split('/').all(|it| it != "ForTests")
+        })
+        .collect())
+}
+
+fn check_sources_match(
+    here: &Path,
+    text: &str,
+    member: Option<(&str, &str)>,
+    allow_extra_src: bool,
+) -> Result<bool, String> {
     if text.trim().is_empty() {
         return Err("mir/sources.sha256 is empty".into());
     }
@@ -219,30 +784,25 @@ fn check_sources(here: &Path, text: &str) -> Result<(), String> {
             }
         }
     }
-    let mut local = Vec::new();
-    for part in ["src", "specs", "lemmas", "proofs"] {
-        let root = here.join(part);
-        if root.is_dir() {
-            collect_sources(&root, &mut local)?;
+    if let Some((crate_name, rel_path)) = member {
+        let suffix = format!("/{rel_path}");
+        let by_rel: std::collections::BTreeSet<_> = candidates
+            .iter()
+            .filter(|prefix| *prefix == rel_path || prefix.ends_with(&suffix))
+            .cloned()
+            .collect();
+        if !by_rel.is_empty() {
+            candidates = by_rel;
+        } else {
+            candidates.retain(|prefix| {
+                prefix
+                    .rsplit('/')
+                    .next()
+                    .is_some_and(|last| last.replace('-', "_") == crate_name)
+            });
         }
     }
-    let local: std::collections::BTreeSet<_> = local
-        .iter()
-        .map(|file| {
-            file.strip_prefix(here)
-                .map(|path| path.to_string_lossy().replace('\\', "/"))
-                .map_err(|_| "a source is outside the package")
-        })
-        .collect::<Result<_, _>>()?;
-    let local = local
-        .into_iter()
-        .filter(|path| path != "src/lib.rs" && (path.ends_with(".rt") || path.ends_with(".antt")))
-        // Only `snek prove --tests` reads these, so the ledger lacks them.
-        .filter(|path| {
-            let path = path.strip_suffix(".antt").unwrap_or(path);
-            path.starts_with("src/") || path.split('/').all(|it| it != "ForTests")
-        })
-        .collect::<std::collections::BTreeSet<_>>();
+    let local = collect_local_sources(here)?;
     let mut matched = false;
     for prefix in candidates {
         let own: Vec<_> = lines
@@ -258,7 +818,19 @@ fn check_sources(here: &Path, text: &str) -> Result<(), String> {
             .collect();
         let listed: std::collections::BTreeSet<_> =
             own.iter().map(|(_, path, _)| path.to_owned()).collect();
-        if own.is_empty() || listed != local {
+        let files_match = if allow_extra_src {
+            // A dependency contributes only what its library reaches to a dependent's
+            // `mir/sources.sha256`, omitting program-only files like `src/main.rt`.
+            // Require every listed file to exist locally and every non-`src/` local
+            // `.antt` file to appear in the ledger.
+            listed.is_subset(&local)
+                && local
+                    .iter()
+                    .all(|path| path.starts_with("src/") || listed.contains(path))
+        } else {
+            listed == local
+        };
+        if own.is_empty() || !files_match {
             continue;
         }
         for (expected, inside, path) in &own {
@@ -273,10 +845,7 @@ fn check_sources(here: &Path, text: &str) -> Result<(), String> {
         matched = true;
         break;
     }
-    if !matched && !local.is_empty() {
-        return Err("mir/sources.sha256 has no source files from this package".into());
-    }
-    Ok(())
+    Ok(matched)
 }
 
 fn collect_sources(folder: &Path, found: &mut Vec<std::path::PathBuf>) -> Result<(), String> {

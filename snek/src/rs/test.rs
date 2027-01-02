@@ -129,12 +129,14 @@ fn target_resolves_a_library_folder() {
 fn library_cache_key_includes_missing_mir_and_goal() {
     let one = super::LibraryCrate {
         name: "one".into(),
+        folder: Path::new("rattle/one").to_path_buf(),
         manifest: b"[rs]\n".to_vec(),
         mir: None,
         trusted: String::new(),
     };
     let two = super::LibraryCrate {
         name: "two".into(),
+        folder: Path::new("rattle/two").to_path_buf(),
         manifest: b"[rs]\n".to_vec(),
         mir: None,
         trusted: String::new(),
@@ -145,6 +147,7 @@ fn library_cache_key_includes_missing_mir_and_goal() {
         b"name = \"lib\"",
         &[super::LibraryCrate {
             name: "one".into(),
+            folder: Path::new("rattle/one").to_path_buf(),
             manifest: b"[rs]\n".to_vec(),
             mir: None,
             trusted: String::new(),
@@ -155,6 +158,7 @@ fn library_cache_key_includes_missing_mir_and_goal() {
     assert_ne!(first, size);
     let trusting = super::LibraryCrate {
         name: "one".into(),
+        folder: Path::new("rattle/one").to_path_buf(),
         manifest: b"[rs]\n".to_vec(),
         mir: None,
         trusted: "none tls".into(),
@@ -233,8 +237,25 @@ fn library_and_package_only_commands_refuse_their_misuse() {
         },
     ] {
         let error = super::run(task, limits).unwrap_err().to_string();
-        assert!(error.contains("library.toml folder"), "{error}");
+        assert!(error.contains("outside Cargo package"), "{error}");
     }
+}
+
+#[test]
+fn library_refuses_external_crate_listed_directly() {
+    let repo = crate::repo::Repo::find().unwrap();
+    let manifest = repo.manifest().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("library.toml"),
+        "name = \"bad\"\n[[crates]]\ncrate = \"rbsp\"\n",
+    )
+    .unwrap();
+    let error = super::ensure_library_members_local(&manifest, dir.path())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("rbsp"), "{error}");
+    assert!(error.contains("[external]"), "{error}");
 }
 
 /// The Rust of a program is worth less than its MIR if other Rust runs in the place of what the proof used.
