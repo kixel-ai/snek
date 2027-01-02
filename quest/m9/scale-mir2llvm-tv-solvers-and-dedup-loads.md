@@ -2,7 +2,7 @@
 
 ## Goal
 
-Eliminate the structural bottlenecks in [`mir2llvm-tv`](/mir2llvm-tv) that currently split validation into `--fast` vs `mir2llvm-tv-heavy` (`10 CPUs`, `31 GiB`) and drove nightly demotion — scaling SMT solving to host hardware limits, removing $O(G \cdot F \cdot |\text{DAG}|)$ goal-extraction blowup, and removing 2–6× redundant `.rpkg.zst` loads per crate — so full `--all-targets` SMT validation runs fast enough to return to blocking `tier = "gate"` and retire `--fast`.
+Eliminate the structural bottlenecks in [`mir2llvm-tv`](/mir2llvm-tv) that currently split validation into `--fast` vs `mir2llvm-tv-heavy` (`10 CPUs`, `11 GiB`) and drove nightly demotion — scaling SMT solving to host hardware limits, removing $O(G \cdot F \cdot |\text{DAG}|)$ goal-extraction blowup, and removing 2–6× redundant `.rpkg.zst` loads per crate — so full `--all-targets` SMT validation runs fast enough to return to blocking `tier = "gate"` and retire `--fast`.
 
 Non-goals: weakening SMT soundness, dropping `Bitwuzla` or `Z3` dual-solver racing, changing SMT-LIB2 semantics, skipping negative controls (`mir2llvm-tv/tests/controls.rs`), or conflating pre-`opt` SMT validation with post-`opt` LLVM verification.
 
@@ -15,7 +15,7 @@ Verified baseline on `main`:
 - [`mir2llvm-tv/src/smt.rs:785-806`](/mir2llvm-tv/src/smt.rs#L785-L806) hardcodes `const PAIRS: usize = 4` (max 8 solver processes, idling >90% of a 128-core host unless `SNEK_JOBS` is explicitly set; `QUEST_WORKERS`/`CARGO_BUILD_JOBS` can only lower it, never raise it).
 - [`mir2llvm-tv/src/smt.rs:607-733, 811-843`](/mir2llvm-tv/src/smt.rs#L607-L733) chunks questions statically (`BATCH = (200, 16)`) with no difficulty scheduling or per-query work-stealing, spawns 2 fresh solver processes + 6 OS threads per batch, recursively spawns a fresh surviving solver for leftovers (`L699-L708`), and spawns another fresh process per refuted goal in `model()` (`L716-L733`).
 - [`mir2llvm-tv/src/smt.rs:514-537`](/mir2llvm-tv/src/smt.rs#L514-L537) recomputes `unknowns(terms, fact)` from scratch for every fact in `facts` on every `Walk::must()` call (`mir2llvm-tv/src/walk.rs:416`), turning goal extraction into $O(G \cdot F \cdot |\text{DAG}|)$ repeated traversals.
-- [`mir2llvm-tv/src/coverage.rs:411-430`](/mir2llvm-tv/src/coverage.rs#L411-L430) calls `package(&entry.path)` independently for every `(crate, target, variant)` entry (`linux-x64`, `wasm32`, `x86-64-v3`, `simd128`, `units`, `linux-arm64`, `windows-x64`), reloading, decompressing, hashing, and double-parsing `.rpkg.zst` 2–6× per crate.
+- [`mir2llvm-tv/src/coverage.rs:434`](/mir2llvm-tv/src/coverage.rs#L434) calls `package(&entry.path)` independently for every `(crate, target, variant)` entry (`linux-x64`, `wasm32`, `x86-64-v3`, `simd128`, `units`, `linux-arm64`, `windows-x64`), reloading, decompressing, hashing, and double-parsing `.rpkg.zst` 2–6× per crate.
 - [`mir2llvm-tv/src/llvm.rs:638-680`](/mir2llvm-tv/src/llvm.rs#L638-L680) lexes emitted LLVM IR by allocating a heap `String` per token.
 
 Implementation steps:

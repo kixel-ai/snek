@@ -792,7 +792,7 @@ fn pairs(jobs: Option<NonZeroUsize>) -> usize {
     let value = |name: &str| {
         std::env::var(name)
             .ok()
-            .and_then(|it| it.parse::<usize>().ok())
+            .and_then(|it| it.trim().parse::<usize>().ok())
             .filter(|it| *it > 0)
     };
     if let Some(jobs) = jobs.map(usize::from).or_else(|| value("SNEK_JOBS")) {

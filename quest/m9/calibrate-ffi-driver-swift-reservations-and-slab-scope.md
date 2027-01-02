@@ -43,7 +43,6 @@ Implementation steps:
 ## Related
 
 - [Tier heavy gate checks to nightly and release gates with exact-SHA release verification](/quest/m9/tier-heavy-gate-checks-to-nightly-and-release.md) - open PR `#919` modifies `[tests.ffi-release-consume]` and `[tests.snek-ffi-drivers]` in `quest.toml` and `scripts/quest_paths.toml`
-- [Measure and calibrate prove, docs-status, and crates memory reservations across host sizes](/quest/m9/calibrate-prove-memory-reservation.md) - sibling `quest.toml` reservation calibration quest (`#1010`)
 
 ## Hosts
 
