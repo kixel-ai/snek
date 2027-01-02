@@ -239,6 +239,11 @@ impl Library<'_> {
         for it in &self.modules {
             it.check(options, Image::Library)?;
         }
+        if options.is_fuzzed {
+            return Err(
+                "a C library cannot be built with libFuzzer coverage instrumentation".into(),
+            );
+        }
         // Linkers write the paths that they get into debug information, so they run there and get none that starts elsewhere.
         let folder = &std::path::absolute(folder).map_err(|it| it.to_string())?;
         let work = folder.join("work");

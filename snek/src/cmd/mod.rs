@@ -5,6 +5,8 @@ pub mod inspect;
 pub mod check;
 pub mod explain;
 pub mod fetch;
+#[cfg(feature = "llvm")]
+pub mod fuzz;
 pub mod host;
 pub mod init;
 pub mod prove;

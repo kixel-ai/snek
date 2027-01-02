@@ -4,7 +4,9 @@ use crate::processor::{Arm64Feature, Features, Processor, Wasm32Feature, X64Feat
 use crate::target::{Machine, NativeTarget, Target};
 
 /// What Rattle proved that LLVM can't see, by kind. All are off by default, and each rule says beside itself why it holds. Only a
-/// [`ProvenProgram`](crate::ProvenProgram) is translated with one.
+/// [`ProvenProgram`](crate::ProvenProgram) is translated with one on the standard translation APIs; [`crate::fuzz::translate`] is
+/// the dedicated tested-only path that checks facts dynamically (`is_checked = true`) on unproved MIR without telling LLVM any
+/// assumption.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Facts {
     /// `nuw` on a strict unsigned `add`, `sub` and `mul`, and `nsw` on a signed one.
@@ -38,6 +40,8 @@ pub struct NativeOptions {
     pub is_checked: bool,
     /// Has AddressSanitizer look at each access. `opt` needs its pass for that.
     pub is_sanitized: bool,
+    /// Has SanitizerCoverage instrument edges and comparisons for libFuzzer. `opt` needs its pass for that.
+    pub is_fuzzed: bool,
     /// Writes what debuggers and crash reports ask for, and the tables that go up the stack where a system needs them. The code is the
     /// same.
     pub has_debug: bool,
@@ -53,6 +57,7 @@ impl NativeOptions {
             facts: Facts::NONE,
             is_checked: false,
             is_sanitized: false,
+            is_fuzzed: false,
             has_debug: false,
             has_simd_report: false,
         }
@@ -160,6 +165,10 @@ impl Options {
 
     pub(crate) fn is_sanitized(&self) -> bool {
         self.native().is_some_and(|it| it.is_sanitized)
+    }
+
+    pub(crate) fn is_fuzzed(&self) -> bool {
+        self.native().is_some_and(|it| it.is_fuzzed)
     }
 
     pub(crate) fn has_debug(&self) -> bool {

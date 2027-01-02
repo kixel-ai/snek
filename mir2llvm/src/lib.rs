@@ -31,6 +31,7 @@ mod debug;
 mod emit;
 mod entering;
 mod form;
+pub mod fuzz;
 pub mod hosted;
 mod intrinsic;
 mod libcall;
@@ -85,7 +86,7 @@ pub enum Lto {
 impl Lto {
     /// ThinLTO for a build that can have it, and else none.
     pub(crate) fn fitting(level: u32, units: usize, options: &NativeOptions) -> Self {
-        match level >= 2 && units > 1 && !options.is_sanitized {
+        match level >= 2 && units > 1 && !options.is_sanitized && !options.is_fuzzed {
             true => Lto::Thin,
             false => Lto::None,
         }
@@ -146,6 +147,7 @@ impl ModuleMeta {
                 ("its processor", format!("`{}`", own.cpu())),
                 ("its features", format!("`{}`", own.features())),
                 ("`is_sanitized`", own.is_sanitized().to_string()),
+                ("`is_fuzzed`", own.is_fuzzed().to_string()),
                 ("`is_checked`", own.is_checked().to_string()),
                 ("`has_debug`", own.has_debug().to_string()),
                 ("its facts", format!("{:?}", own.facts())),
@@ -254,7 +256,8 @@ fn is_of_runtime(name: &str) -> bool {
     let mut words = [RUNTIME, hosted::HEADER]
         .into_iter()
         .flat_map(|it| it.split(|it| !is_own(it)));
-    let is_generated = ["mir2llvm_node_", "mir2llvm_py_"].map(|it| name.starts_with(it));
+    let is_generated =
+        ["mir2llvm_node_", "mir2llvm_py_", "mir2llvm_fuzz_"].map(|it| name.starts_with(it));
     is_generated.contains(&true) || name.starts_with("mir2llvm_") && words.any(|it| it == name)
 }
 
@@ -268,6 +271,32 @@ fn check(
     if options.facts() != Facts::NONE && matches!(program, Input::Unproved(_)) {
         return Err("LLVM is told a fact only of a program whose proof is at hand".into());
     }
+    check_common(program, request, options, main)
+}
+
+/// Like [`check`], for `mir2llvm::fuzz` only: permits `Facts` on unproved MIR strictly when
+/// `options.is_checked()` is true (every fact is tested at runtime via `@mir2llvm_holds` and
+/// never trusted as an LLVM assumption).
+pub(crate) fn check_for_fuzz(
+    program: Input,
+    request: &Request,
+    options: &Options,
+) -> Result<(), String> {
+    if options.facts() != Facts::NONE
+        && !options.is_checked()
+        && matches!(program, Input::Unproved(_))
+    {
+        return Err("LLVM is told a fact only of a program whose proof is at hand".into());
+    }
+    check_common(program, request, options, None)
+}
+
+fn check_common(
+    program: Input,
+    request: &Request,
+    options: &Options,
+    main: Option<&str>,
+) -> Result<(), String> {
     if options.target().is_wasm() && request.binding.is_some() {
         return Err("wasm32 cannot take a binding of C's".into());
     }

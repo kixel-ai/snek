@@ -49,6 +49,12 @@ test-fmt:
     quest gate rattle/snek.sh toolchain --unsafe-rust-runner
     quest gate cargo test -p snek --test fmt -- --ignored
 
+# Test `snek fuzz` (libFuzzer coverage, merge, minimize, deterministic replay, --with-rs, and fail-closed guards).
+[group('test')]
+test-fuzz:
+    quest gate rattle/snek.sh toolchain --unsafe-rust-runner
+    nix/with-llvm.sh quest gate cargo test -p snek --test fuzz -- --ignored
+
 # Test an executable of `snek` in a repository with none of our scripts, as others use it: this checkout's, or `nix build .#snek`'s.
 [group('test')]
 test-standalone snek="":

@@ -165,6 +165,12 @@ pub fn objects_with_lto(
     lto: Lto,
 ) -> Result<Vec<PathBuf>> {
     crate::units::check_build(units, level, options, Image::Executable, lto)?;
+    if options.is_fuzzed {
+        return Err(
+            "a hosted executable cannot be built with libFuzzer coverage instrumentation; use mir2llvm::fuzz"
+                .into(),
+        );
+    }
     std::fs::create_dir_all(folder).map_err(|it| format!("{}: {it}", folder.display()))?;
     let mut modules = units.to_vec();
     if units.iter().any(|it| it.needs_wide) {

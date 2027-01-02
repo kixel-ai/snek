@@ -605,13 +605,12 @@ pub(crate) fn independent(
     jobs: NonZeroUsize,
     limit: Duration,
 ) -> Result<Vec<PathBuf>> {
-    let passes = tools::pipeline(level, options);
     each(modules, jobs, |index, module| {
         let mut input = save(folder.join(format!("unit{index}.ll")), &module.text)?;
         let output = input.with_extension("o");
-        if !passes.is_empty() {
-            let better = input.with_extension("bc");
-            run_within(&mut tools::passes(&passes, &input, &better), limit)?;
+        let better = input.with_extension("bc");
+        if let Some(mut opt) = tools::opt_for(level, options, &input, &better) {
+            run_within(&mut opt, limit)?;
             input = better;
         }
         run_within(&mut tools::llc(&input, level, &output), limit)?;
