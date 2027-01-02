@@ -329,6 +329,10 @@ fn worker_key_changes_only_for_its_inputs() -> anyhow::Result<()> {
         "snek-ffi/src/lib.rs",
         "mir2llvm/src/lib.rs",
         "mir2rs/src/lib.rs",
+        "mir2rs/build.rs",
+        "rattle-ir/src/pkg.rs",
+        "rattle-ir/src/proof.rs",
+        "snek/src/tester/passes.rs",
     ]
     .iter()
     .chain(worker::PRINT)
