@@ -1,20 +1,22 @@
 use super::*;
 
 #[test]
-fn unreached_symbols_do_not_share_a_path_allowlist_entry() {
+fn unreached_instantiations_do_not_share_a_bare_path_allowlist_entry() {
     let mut entry = Entry::new("fixture", LINUX_X64);
-    entry.others.insert((Kind::Unreached, "f1.generic".into()));
+    entry
+        .others
+        .insert((Kind::Unreached, "generic<u32>".into()));
     let verdicts = vec![
         Verdict {
             kind: Kind::Unreached,
             name: "f1.generic".into(),
-            path: "generic".into(),
+            path: "generic<u32>".into(),
             findings: Vec::new(),
         },
         Verdict {
             kind: Kind::Unreached,
             name: "f2.generic".into(),
-            path: "generic".into(),
+            path: "generic<u64>".into(),
             findings: Vec::new(),
         },
     ];
@@ -22,6 +24,65 @@ fn unreached_symbols_do_not_share_a_path_allowlist_entry() {
     assert!(!compare(&entry, &verdicts, false, true));
     entry.others = BTreeSet::from([(Kind::Unreached, "generic".into())]);
     assert!(!compare(&entry, &verdicts, false, true));
+}
+
+#[test]
+fn colliding_coverage_keys_fail_closed() {
+    let mut entry = Entry::new("fixture", LINUX_X64);
+    entry
+        .others
+        .insert((Kind::Unreached, "generic<u32>".into()));
+    let both_unreached = vec![
+        Verdict {
+            kind: Kind::Unreached,
+            name: "f1.generic".into(),
+            path: "generic<u32>".into(),
+            findings: Vec::new(),
+        },
+        Verdict {
+            kind: Kind::Unreached,
+            name: "f2.generic".into(),
+            path: "generic<u32>".into(),
+            findings: Vec::new(),
+        },
+    ];
+    assert!(!compare(&entry, &both_unreached, false, true));
+
+    let mixed = vec![
+        Verdict {
+            kind: Kind::Validated,
+            name: "f1.generic".into(),
+            path: "generic<u32>".into(),
+            findings: Vec::new(),
+        },
+        Verdict {
+            kind: Kind::Unreached,
+            name: "f2.generic".into(),
+            path: "generic<u32>".into(),
+            findings: Vec::new(),
+        },
+    ];
+    assert!(!compare(&entry, &mixed, false, true));
+}
+
+#[test]
+fn duplicate_allowlist_entries_are_refused() {
+    let snek = [LINUX_X64, Target::Wasm32];
+    for (list, item) in [
+        ("unreached", "generic<u32>"),
+        ("refused", "t::f"),
+        ("untranslated", "t::f"),
+        ("exports", "t::f"),
+    ] {
+        let text = format!("[fixture]\n{list} = [\"{item}\", \"{item}\"]\n");
+        let result = parse(&text, &snek).map(|it| it.len());
+        assert!(
+            result
+                .as_ref()
+                .is_err_and(|err| err.contains("duplicate") && err.contains(item)),
+            "{text}: {result:?}"
+        );
+    }
 }
 
 #[test]
@@ -45,7 +106,7 @@ fn keys_that_a_run_would_ignore_are_refused() {
         assert_eq!(count(&text, &[]), Ok(sweep));
         refused(&text, &snek, key);
     }
-    let arm = "[fixture.linux-arm64]\nunreached = [\"f1.generic\"]\n";
+    let arm = "[fixture.linux-arm64]\nunreached = [\"generic<u32>\"]\n";
     assert_eq!(count(arm, &snek), Ok(2));
     for targets in [TARGETS.as_slice(), &[]] {
         refused(arm, targets, "linux-arm64");

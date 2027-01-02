@@ -8,7 +8,7 @@
 #
 # `untranslated` are exports that `mir2llvm` refuses, so they have no LLVM. `unreached` are functions and statics that nothing
 # validated ever calls or names, where MIR lets it get to: mostly a generic's branch that its arguments rule out. `refused` are those
-# that this has no rule for, and there are none now. Use exact LLVM symbols from column four of --report for unreached items.
+# that this has no rule for, and there are none now. Use canonical monomorphized MIR keys from column five of --report for unreached items.
 
 # `--check-coverage` requires each crate below `rattle` with an [rs], a [c] or a [js] to be in exactly one place of this file.
 # `shadow-exempt` has the frozen ports that leave with their repositories. It only gets shorter: the check refuses any other name.
@@ -84,7 +84,7 @@ c = true
 
 ["rattle/slab_c"]
 c = true
-unreached = ["f1098.swap_bytes", "s17.LEDGER"]
+unreached = ["core::mem::swapping::swap_bytes", "static alloc::alloc::LEDGER"]
 
 ["rattle/bit_loops"]
 
@@ -104,125 +104,125 @@ untranslated = [
   "boundary::values::values_cases",
 ]
 unreached = [
-  "f2718.swap_bytes",
-  "f3838.reversed",
-  "f3839.reversed",
-  "f3840.rotated",
-  "f3841.rotated",
-  "f3843.woven",
-  "f3844.woven",
-  "f3846.alternate",
-  "f3847.alternate",
-  "f3862.reversed",
-  "f3864.rotated",
-  "f3867.woven",
-  "f3870.alternate",
-  "f3882.reversed",
-  "f3884.rotated",
-  "f3887.woven",
-  "f3890.alternate",
-  "f3907.reversed",
-  "f3909.rotated",
-  "f3912.woven",
-  "f3914.alternate",
-  "f3919.reversed",
-  "f3921.rotated",
-  "f3924.woven",
-  "f3926.alternate",
-  "f3931.reversed",
-  "f3932.reversed",
-  "f3933.rotated",
-  "f3934.rotated",
-  "f3936.woven",
-  "f3937.woven",
-  "f3939.alternate",
-  "f3940.alternate",
-  "f3956.reversed",
-  "f3958.rotated",
-  "f3961.woven",
-  "f3963.alternate",
-  "f3972.reversed",
-  "f3974.rotated",
-  "f3977.woven",
-  "f3979.alternate",
-  "f3990.reversed",
-  "f3992.rotated",
-  "f3995.woven",
-  "f3997.alternate",
-  "f4002.reversed",
-  "f4004.rotated",
-  "f4007.woven",
-  "f4009.alternate",
-  "f4014.reversed",
-  "f4015.reversed",
-  "f4016.rotated",
-  "f4017.rotated",
-  "f4019.woven",
-  "f4020.woven",
-  "f4022.alternate",
-  "f4023.alternate",
-  "f4040.reversed",
-  "f4042.rotated",
-  "f4045.woven",
-  "f4047.alternate",
-  "f4056.reversed",
-  "f4058.rotated",
-  "f4061.woven",
-  "f4063.alternate",
-  "f4074.reversed",
-  "f4076.rotated",
-  "f4079.woven",
-  "f4081.alternate",
-  "f4086.reversed",
-  "f4088.rotated",
-  "f4091.woven",
-  "f4093.alternate",
-  "f4099.reversed",
-  "f4101.rotated",
-  "f4104.woven",
-  "f4106.alternate",
-  "f4116.reversed",
-  "f4118.rotated",
-  "f4121.woven",
-  "f4123.alternate",
-  "f4134.reversed",
-  "f4136.rotated",
-  "f4139.woven",
-  "f4141.alternate",
-  "f4146.reversed",
-  "f4148.rotated",
-  "f4151.woven",
-  "f4153.alternate",
-  "f4409.recount",
-  "f4411.recount",
-  "f4412.recount",
-  "f4414.recount",
-  "f4432.recount",
-  "f4433.recount",
-  "f4453.recount",
-  "f4455.recount",
-  "f4467.recount",
-  "f4469.recount",
-  "f4470.recount",
-  "f4472.recount",
-  "f4490.recount",
-  "f4491.recount",
-  "f4515.recount",
-  "f4517.recount",
-  "f4529.recount",
-  "f4531.recount",
-  "f4532.recount",
-  "f4534.recount",
-  "f4552.recount",
-  "f4553.recount",
-  "f4577.recount",
-  "f4579.recount",
-  "f4593.recount",
-  "f4595.recount",
-  "f4625.recount",
-  "f4627.recount",
-  "f4719.to_mut_array",
-  "s27.LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::simd::shuffles::alternate<i16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i16>",
+  "core::simd::shuffles::alternate<i16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i16>",
+  "core::simd::shuffles::alternate<i32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i32>",
+  "core::simd::shuffles::alternate<i32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i32>",
+  "core::simd::shuffles::alternate<i64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i64>",
+  "core::simd::shuffles::alternate<i64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-i64>",
+  "core::simd::shuffles::alternate<i8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-i8>",
+  "core::simd::shuffles::alternate<i8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i8>",
+  "core::simd::shuffles::alternate<u16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::alternate<u16, 4, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::alternate<u16, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::alternate<u16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::alternate<u32, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::alternate<u32, 2, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::alternate<u32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::alternate<u32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::alternate<u64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u64>",
+  "core::simd::shuffles::alternate<u64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-u64>",
+  "core::simd::shuffles::alternate<u8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::alternate<u8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::alternate<u8, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::alternate<u8, 8, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::recount<i16, 16, 8>",
+  "core::simd::shuffles::recount<i16, 8, 16>",
+  "core::simd::shuffles::recount<i32, 4, 8>",
+  "core::simd::shuffles::recount<i32, 8, 4>",
+  "core::simd::shuffles::recount<i64, 2, 4>",
+  "core::simd::shuffles::recount<i64, 4, 2>",
+  "core::simd::shuffles::recount<i8, 16, 32>",
+  "core::simd::shuffles::recount<i8, 32, 16>",
+  "core::simd::shuffles::recount<u16, 16, 4>",
+  "core::simd::shuffles::recount<u16, 16, 8>",
+  "core::simd::shuffles::recount<u16, 4, 16>",
+  "core::simd::shuffles::recount<u16, 4, 8>",
+  "core::simd::shuffles::recount<u16, 8, 16>",
+  "core::simd::shuffles::recount<u16, 8, 4>",
+  "core::simd::shuffles::recount<u32, 2, 4>",
+  "core::simd::shuffles::recount<u32, 2, 8>",
+  "core::simd::shuffles::recount<u32, 4, 2>",
+  "core::simd::shuffles::recount<u32, 4, 8>",
+  "core::simd::shuffles::recount<u32, 8, 2>",
+  "core::simd::shuffles::recount<u32, 8, 4>",
+  "core::simd::shuffles::recount<u64, 2, 4>",
+  "core::simd::shuffles::recount<u64, 4, 2>",
+  "core::simd::shuffles::recount<u8, 16, 32>",
+  "core::simd::shuffles::recount<u8, 16, 8>",
+  "core::simd::shuffles::recount<u8, 32, 16>",
+  "core::simd::shuffles::recount<u8, 32, 8>",
+  "core::simd::shuffles::recount<u8, 8, 16>",
+  "core::simd::shuffles::recount<u8, 8, 32>",
+  "core::simd::shuffles::reversed<i16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i16>",
+  "core::simd::shuffles::reversed<i16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i16>",
+  "core::simd::shuffles::reversed<i32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i32>",
+  "core::simd::shuffles::reversed<i32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i32>",
+  "core::simd::shuffles::reversed<i64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i64>",
+  "core::simd::shuffles::reversed<i64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-i64>",
+  "core::simd::shuffles::reversed<i8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-i8>",
+  "core::simd::shuffles::reversed<i8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i8>",
+  "core::simd::shuffles::reversed<u16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::reversed<u16, 4, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::reversed<u16, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::reversed<u16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::reversed<u32, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::reversed<u32, 2, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::reversed<u32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::reversed<u32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::reversed<u64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u64>",
+  "core::simd::shuffles::reversed<u64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-u64>",
+  "core::simd::shuffles::reversed<u8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::reversed<u8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::reversed<u8, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::reversed<u8, 8, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::rotated<i16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i16>",
+  "core::simd::shuffles::rotated<i16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i16>",
+  "core::simd::shuffles::rotated<i32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i32>",
+  "core::simd::shuffles::rotated<i32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i32>",
+  "core::simd::shuffles::rotated<i64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i64>",
+  "core::simd::shuffles::rotated<i64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-i64>",
+  "core::simd::shuffles::rotated<i8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-i8>",
+  "core::simd::shuffles::rotated<i8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i8>",
+  "core::simd::shuffles::rotated<u16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::rotated<u16, 4, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::rotated<u16, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::rotated<u16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::rotated<u32, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::rotated<u32, 2, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::rotated<u32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::rotated<u32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::rotated<u64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u64>",
+  "core::simd::shuffles::rotated<u64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-u64>",
+  "core::simd::shuffles::rotated<u8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::rotated<u8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::rotated<u8, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::rotated<u8, 8, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::woven<i16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i16>",
+  "core::simd::shuffles::woven<i16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i16>",
+  "core::simd::shuffles::woven<i32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i32>",
+  "core::simd::shuffles::woven<i32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i32>",
+  "core::simd::shuffles::woven<i64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i64>",
+  "core::simd::shuffles::woven<i64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-i64>",
+  "core::simd::shuffles::woven<i8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-i8>",
+  "core::simd::shuffles::woven<i8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i8>",
+  "core::simd::shuffles::woven<u16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::woven<u16, 4, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::woven<u16, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::woven<u16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::woven<u32, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::woven<u32, 2, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::woven<u32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::woven<u32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::woven<u64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u64>",
+  "core::simd::shuffles::woven<u64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-u64>",
+  "core::simd::shuffles::woven<u8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::woven<u8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::woven<u8, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::woven<u8, 8, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/boundary".wasm32]
@@ -262,193 +262,204 @@ untranslated = [
 
 ]
 unreached = [
-  "f2925.swap_bytes",
-  "f2942.reversed",
-  "f2943.reversed",
-  "f2944.rotated",
-  "f2945.rotated",
-  "f2947.woven",
-  "f2948.woven",
-  "f2950.alternate",
-  "f2951.alternate",
-  "f2972.reversed",
-  "f2974.rotated",
-  "f2977.woven",
-  "f2980.alternate",
-  "f2994.reversed",
-  "f2996.rotated",
-  "f2999.woven",
-  "f3002.alternate",
-  "f3019.reversed",
-  "f3021.rotated",
-  "f3024.woven",
-  "f3026.alternate",
-  "f3031.reversed",
-  "f3033.rotated",
-  "f3036.woven",
-  "f3038.alternate",
-  "f3043.reversed",
-  "f3044.reversed",
-  "f3045.rotated",
-  "f3046.rotated",
-  "f3048.woven",
-  "f3049.woven",
-  "f3051.alternate",
-  "f3052.alternate",
-  "f3068.reversed",
-  "f3070.rotated",
-  "f3073.woven",
-  "f3075.alternate",
-  "f3084.reversed",
-  "f3086.rotated",
-  "f3089.woven",
-  "f3091.alternate",
-  "f3102.reversed",
-  "f3104.rotated",
-  "f3107.woven",
-  "f3109.alternate",
-  "f3114.reversed",
-  "f3116.rotated",
-  "f3119.woven",
-  "f3121.alternate",
-  "f3126.reversed",
-  "f3127.reversed",
-  "f3128.rotated",
-  "f3129.rotated",
-  "f3131.woven",
-  "f3132.woven",
-  "f3134.alternate",
-  "f3135.alternate",
-  "f3152.reversed",
-  "f3154.rotated",
-  "f3157.woven",
-  "f3159.alternate",
-  "f3168.reversed",
-  "f3170.rotated",
-  "f3173.woven",
-  "f3175.alternate",
-  "f3186.reversed",
-  "f3188.rotated",
-  "f3191.woven",
-  "f3193.alternate",
-  "f3198.reversed",
-  "f3200.rotated",
-  "f3203.woven",
-  "f3205.alternate",
-  "f3211.reversed",
-  "f3213.rotated",
-  "f3216.woven",
-  "f3218.alternate",
-  "f3228.reversed",
-  "f3230.rotated",
-  "f3233.woven",
-  "f3235.alternate",
-  "f3246.reversed",
-  "f3248.rotated",
-  "f3251.woven",
-  "f3253.alternate",
-  "f3258.reversed",
-  "f3260.rotated",
-  "f3263.woven",
-  "f3265.alternate",
-  "f3402.recount",
-  "f3404.recount",
-  "f3405.recount",
-  "f3407.recount",
-  "f3434.recount",
-  "f3435.recount",
-  "f3459.recount",
-  "f3461.recount",
-  "f3473.recount",
-  "f3475.recount",
-  "f3476.recount",
-  "f3478.recount",
-  "f3496.recount",
-  "f3497.recount",
-  "f3521.recount",
-  "f3523.recount",
-  "f3535.recount",
-  "f3537.recount",
-  "f3538.recount",
-  "f3540.recount",
-  "f3558.recount",
-  "f3559.recount",
-  "f3583.recount",
-  "f3585.recount",
-  "f3599.recount",
-  "f3601.recount",
-  "f3631.recount",
-  "f3633.recount",
-  "f3733.to_mut_array",
-  "s4.LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::simd::shuffles::alternate<i16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i16>",
+  "core::simd::shuffles::alternate<i16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i16>",
+  "core::simd::shuffles::alternate<i32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i32>",
+  "core::simd::shuffles::alternate<i32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i32>",
+  "core::simd::shuffles::alternate<i64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i64>",
+  "core::simd::shuffles::alternate<i64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-i64>",
+  "core::simd::shuffles::alternate<i8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-i8>",
+  "core::simd::shuffles::alternate<i8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i8>",
+  "core::simd::shuffles::alternate<u16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::alternate<u16, 4, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::alternate<u16, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::alternate<u16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::alternate<u32, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::alternate<u32, 2, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::alternate<u32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::alternate<u32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::alternate<u64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u64>",
+  "core::simd::shuffles::alternate<u64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-u64>",
+  "core::simd::shuffles::alternate<u8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::alternate<u8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::alternate<u8, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::alternate<u8, 8, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::recount<i16, 16, 8>",
+  "core::simd::shuffles::recount<i16, 8, 16>",
+  "core::simd::shuffles::recount<i32, 4, 8>",
+  "core::simd::shuffles::recount<i32, 8, 4>",
+  "core::simd::shuffles::recount<i64, 2, 4>",
+  "core::simd::shuffles::recount<i64, 4, 2>",
+  "core::simd::shuffles::recount<i8, 16, 32>",
+  "core::simd::shuffles::recount<i8, 32, 16>",
+  "core::simd::shuffles::recount<u16, 16, 4>",
+  "core::simd::shuffles::recount<u16, 16, 8>",
+  "core::simd::shuffles::recount<u16, 4, 16>",
+  "core::simd::shuffles::recount<u16, 4, 8>",
+  "core::simd::shuffles::recount<u16, 8, 16>",
+  "core::simd::shuffles::recount<u16, 8, 4>",
+  "core::simd::shuffles::recount<u32, 2, 4>",
+  "core::simd::shuffles::recount<u32, 2, 8>",
+  "core::simd::shuffles::recount<u32, 4, 2>",
+  "core::simd::shuffles::recount<u32, 4, 8>",
+  "core::simd::shuffles::recount<u32, 8, 2>",
+  "core::simd::shuffles::recount<u32, 8, 4>",
+  "core::simd::shuffles::recount<u64, 2, 4>",
+  "core::simd::shuffles::recount<u64, 4, 2>",
+  "core::simd::shuffles::recount<u8, 16, 32>",
+  "core::simd::shuffles::recount<u8, 16, 8>",
+  "core::simd::shuffles::recount<u8, 32, 16>",
+  "core::simd::shuffles::recount<u8, 32, 8>",
+  "core::simd::shuffles::recount<u8, 8, 16>",
+  "core::simd::shuffles::recount<u8, 8, 32>",
+  "core::simd::shuffles::reversed<i16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i16>",
+  "core::simd::shuffles::reversed<i16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i16>",
+  "core::simd::shuffles::reversed<i32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i32>",
+  "core::simd::shuffles::reversed<i32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i32>",
+  "core::simd::shuffles::reversed<i64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i64>",
+  "core::simd::shuffles::reversed<i64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-i64>",
+  "core::simd::shuffles::reversed<i8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-i8>",
+  "core::simd::shuffles::reversed<i8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i8>",
+  "core::simd::shuffles::reversed<u16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::reversed<u16, 4, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::reversed<u16, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::reversed<u16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::reversed<u32, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::reversed<u32, 2, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::reversed<u32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::reversed<u32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::reversed<u64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u64>",
+  "core::simd::shuffles::reversed<u64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-u64>",
+  "core::simd::shuffles::reversed<u8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::reversed<u8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::reversed<u8, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::reversed<u8, 8, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::rotated<i16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i16>",
+  "core::simd::shuffles::rotated<i16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i16>",
+  "core::simd::shuffles::rotated<i32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i32>",
+  "core::simd::shuffles::rotated<i32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i32>",
+  "core::simd::shuffles::rotated<i64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i64>",
+  "core::simd::shuffles::rotated<i64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-i64>",
+  "core::simd::shuffles::rotated<i8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-i8>",
+  "core::simd::shuffles::rotated<i8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i8>",
+  "core::simd::shuffles::rotated<u16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::rotated<u16, 4, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::rotated<u16, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::rotated<u16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::rotated<u32, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::rotated<u32, 2, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::rotated<u32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::rotated<u32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::rotated<u64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u64>",
+  "core::simd::shuffles::rotated<u64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-u64>",
+  "core::simd::shuffles::rotated<u8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::rotated<u8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::rotated<u8, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::rotated<u8, 8, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::woven<i16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i16>",
+  "core::simd::shuffles::woven<i16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i16>",
+  "core::simd::shuffles::woven<i32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i32>",
+  "core::simd::shuffles::woven<i32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i32>",
+  "core::simd::shuffles::woven<i64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i64>",
+  "core::simd::shuffles::woven<i64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-i64>",
+  "core::simd::shuffles::woven<i8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-i8>",
+  "core::simd::shuffles::woven<i8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i8>",
+  "core::simd::shuffles::woven<u16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::woven<u16, 4, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::woven<u16, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::woven<u16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::woven<u32, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::woven<u32, 2, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::woven<u32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::woven<u32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::woven<u64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u64>",
+  "core::simd::shuffles::woven<u64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-u64>",
+  "core::simd::shuffles::woven<u8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::woven<u8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::woven<u8, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::woven<u8, 8, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/h264_transform"]
 native = ["linux-arm64"]
 simd = true
-unreached = ["f109.empty_mut", "f110.to_mut_array", "f114.to_mut_array"]
+unreached = [
+  "core::slice::views::empty_mut<u8>",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 4>",
+]
 
 ["rattle/h264_transform".wasm32]
-unreached = ["f109.empty_mut", "f110.to_mut_array", "f114.to_mut_array"]
+unreached = [
+  "core::slice::views::empty_mut<u8>",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 4>",
+]
 
 ["rattle/kuic_wire"]
 unreached = [
-  "f1025.to_mut_array",
-  "f539.swap_bytes",
-  "f993.to_mut_array",
-  "s23.LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/kuic_wire".wasm32]
 unreached = [
-  "f1025.to_mut_array",
-  "f539.swap_bytes",
-  "f993.to_mut_array",
-  "s23.LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/moq_auth"]
 unreached = [
-  "f1228.empty_mut",
-  "f1229.to_mut_array",
-  "f1327.swap_bytes",
-  "f1403.to_mut_array",
-  "s110.LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::empty_mut<u8>",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/moq_auth".wasm32]
 web = true
 unreached = [
-  "f1231.empty_mut",
-  "f1232.to_mut_array",
-  "f1330.swap_bytes",
-  "f1406.to_mut_array",
-  "s110.LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::empty_mut<u8>",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/moq_track"]
-unreached = ["s70.LEDGER"]
+unreached = ["static alloc::alloc::LEDGER"]
 
 ["rattle/moq_track".wasm32]
-unreached = ["f1327.overflow", "s70.LEDGER"]
+unreached = [
+  "core::num::overflow::impl-Overflow-for-usize::overflow",
+  "static alloc::alloc::LEDGER",
+]
 
 ["rattle/moq_wire"]
 native = ["linux-arm64"]
 units = 4
 unreached = [
-  "f5036.swap_bytes",
-  "f5389.to_mut_array",
-  "f5993.to_mut_array",
-  "s94.LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/moq_wire".wasm32]
 web = true
 unreached = [
-  "f5075.swap_bytes",
-  "f5428.to_mut_array",
-  "f6032.to_mut_array",
-  "s94.LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/spike"]
@@ -467,11 +478,11 @@ native = [
 ["rattle/tasks_node"]
 c = true
 unreached = [
-  "f310.swap_bytes",
-  "f785.empty_mut",
-  "f786.to_mut_array",
-  "f940.to_mut_array",
-  "s61.LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::empty_mut<u8>",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/varint"]
@@ -480,42 +491,53 @@ unreached = [
 native = ["linux-arm64"]
 simd = true
 unreached = [
-  "f100.to_mut_array",
-  "f104.to_mut_array",
-  "f70.empty_mut",
-  "f71.to_mut_array",
-  "f73.abort",
+  "core::process::abort",
+  "core::slice::views::empty_mut<u8>",
+  "core::slice::views::to_mut_array<u8, 2>",
+  "core::slice::views::to_mut_array<u8, 4>",
+  "core::slice::views::to_mut_array<u8, 8>",
 ]
 
 ["rattle/wire_simd".wasm32]
 unreached = [
-  "f100.to_mut_array",
-  "f104.to_mut_array",
-  "f70.empty_mut",
-  "f71.to_mut_array",
-  "f73.abort",
+  "core::process::abort",
+  "core::slice::views::empty_mut<u8>",
+  "core::slice::views::to_mut_array<u8, 2>",
+  "core::slice::views::to_mut_array<u8, 4>",
+  "core::slice::views::to_mut_array<u8, 8>",
 ]
 
 ["rattle/mir2llvm_wasm_rt"]
 # copy_chunk_at reads eight bytes here. Only the zero-length branch uses these views.
-unreached = ["f31.empty_mut", "f32.to_mut_array"]
+unreached = [
+  "core::slice::views::empty_mut<u8>",
+  "core::slice::views::to_mut_array<u8, 8>",
+]
 
 ["rattle/flate"]
-unreached = ["s5.LEDGER"]
+unreached = ["static alloc::alloc::LEDGER"]
 
 ["rattle/kodecs_h264"]
-unreached = ["f401.to_mut_array", "f506.to_mut_array", "s11.LEDGER"]
+unreached = [
+  "core::slice::views::to_mut_array<u8, 32>",
+  "core::slice::views::to_mut_array<u8, 8>",
+  "static alloc::alloc::LEDGER",
+]
 
 ["rattle/moq_model"]
-unreached = ["f3256.swap_bytes", "f3730.to_mut_array", "s2.LEDGER"]
+unreached = [
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
+]
 
 ["rattle/moq_route"]
 unreached = [
-  "f12158.to_mut_array",
-  "f16499.to_mut_array",
-  "f2698.swap_bytes",
-  "f6334.overflow",
-  "s12.LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::num::overflow::impl-Overflow-for-u64::overflow",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/kuic_connection"]
@@ -531,26 +553,40 @@ untranslated = [
   "kuic_connection::edge::impl-Connection::update_keys",
   "kuic_connection::script::pair_cases",
 ]
-unreached = ["f1485.swap_values", "s9.LEDGER"]
+unreached = [
+  "core::mem::swapping::swap_values<kuic_route::route::Route<kuic_crypto::control::Control>>",
+  "static alloc::alloc::LEDGER",
+]
 
 ["rattle/mir2llvm_wasm_rt".wasm32]
-unreached = ["f31.empty_mut", "f32.to_mut_array"]
+unreached = [
+  "core::slice::views::empty_mut<u8>",
+  "core::slice::views::to_mut_array<u8, 8>",
+]
 
 ["rattle/flate".wasm32]
-unreached = ["s5.LEDGER"]
+unreached = ["static alloc::alloc::LEDGER"]
 
 ["rattle/kodecs_h264".wasm32]
-unreached = ["f401.to_mut_array", "f506.to_mut_array", "s11.LEDGER"]
+unreached = [
+  "core::slice::views::to_mut_array<u8, 32>",
+  "core::slice::views::to_mut_array<u8, 8>",
+  "static alloc::alloc::LEDGER",
+]
 
 ["rattle/moq_model".wasm32]
-unreached = ["f3256.swap_bytes", "f3730.to_mut_array", "s2.LEDGER"]
+unreached = [
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
+]
 
 ["rattle/moq_route".wasm32]
 unreached = [
-  "f12158.to_mut_array",
-  "f16499.to_mut_array",
-  "f2698.swap_bytes",
-  "s12.LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 # These exports reach kuic_provider, which only has a Rust stand-in.
@@ -568,320 +604,324 @@ untranslated = [
   "kuic_connection::edge::impl-Connection::update_keys",
   "kuic_connection::script::pair_cases",
 ]
-unreached = ["f1485.swap_values", "f847.overflow", "s9.LEDGER"]
+unreached = [
+  "core::mem::swapping::swap_values<kuic_route::route::Route<kuic_crypto::control::Control>>",
+  "core::num::overflow::impl-Overflow-for-usize::overflow",
+  "static alloc::alloc::LEDGER",
+]
 
 ["rattle/boundary_c"]
 c = true
 unreached = [
-  "f10478.to_mut_array",
-  "f11787.to_mut_array",
-  "f6549.swap_bytes",
-  "f8822.reversed",
-  "f8823.reversed",
-  "f8824.rotated",
-  "f8825.rotated",
-  "f8827.woven",
-  "f8828.woven",
-  "f8830.alternate",
-  "f8831.alternate",
-  "f8846.reversed",
-  "f8848.rotated",
-  "f8851.woven",
-  "f8854.alternate",
-  "f8866.reversed",
-  "f8868.rotated",
-  "f8871.woven",
-  "f8874.alternate",
-  "f8891.reversed",
-  "f8893.rotated",
-  "f8896.woven",
-  "f8898.alternate",
-  "f8903.reversed",
-  "f8905.rotated",
-  "f8908.woven",
-  "f8924.alternate",
-  "f8915.reversed",
-  "f8916.reversed",
-  "f8917.rotated",
-  "f8918.rotated",
-  "f8920.woven",
-  "f8921.woven",
-  "f8910.alternate",
-  "f8923.alternate",
-  "f8940.reversed",
-  "f8942.rotated",
-  "f8945.woven",
-  "f8947.alternate",
-  "f8956.reversed",
-  "f8958.rotated",
-  "f8961.woven",
-  "f8963.alternate",
-  "f8974.reversed",
-  "f8976.rotated",
-  "f8979.woven",
-  "f8981.alternate",
-  "f8986.reversed",
-  "f8988.rotated",
-  "f8991.woven",
-  "f9007.alternate",
-  "f8998.reversed",
-  "f8999.reversed",
-  "f9000.rotated",
-  "f9001.rotated",
-  "f9003.woven",
-  "f9004.woven",
-  "f8993.alternate",
-  "f9006.alternate",
-  "f9023.reversed",
-  "f9025.rotated",
-  "f9028.woven",
-  "f9030.alternate",
-  "f9039.reversed",
-  "f9041.rotated",
-  "f9044.woven",
-  "f9046.alternate",
-  "f9057.reversed",
-  "f9059.rotated",
-  "f9062.woven",
-  "f9064.alternate",
-  "f9069.reversed",
-  "f9071.rotated",
-  "f9074.woven",
-  "f9076.alternate",
-  "f9082.reversed",
-  "f9084.rotated",
-  "f9087.woven",
-  "f9089.alternate",
-  "f9099.reversed",
-  "f9101.rotated",
-  "f9104.woven",
-  "f9106.alternate",
-  "f9117.reversed",
-  "f9119.rotated",
-  "f9122.woven",
-  "f9124.alternate",
-  "f9129.reversed",
-  "f9131.rotated",
-  "f9134.woven",
-  "f9136.alternate",
-  "f9904.recount",
-  "f9906.recount",
-  "f9907.recount",
-  "f9948.recount",
-  "f9909.recount",
-  "f9967.recount",
-  "f9927.recount",
-  "f9928.recount",
-  "f9950.recount",
-  "f9962.recount",
-  "f9964.recount",
-  "f9965.recount",
-  "f10024.recount",
-  "f9985.recount",
-  "f9986.recount",
-  "f10010.recount",
-  "f10012.recount",
-  "f10026.recount",
-  "f10027.recount",
-  "f10029.recount",
-  "f10047.recount",
-  "f10048.recount",
-  "f10072.recount",
-  "f10074.recount",
-  "f10088.recount",
-  "f10090.recount",
-  "f10120.recount",
-  "f10122.recount",
-  "s24.LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::simd::shuffles::alternate<i16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i16>",
+  "core::simd::shuffles::alternate<i16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i16>",
+  "core::simd::shuffles::alternate<i32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i32>",
+  "core::simd::shuffles::alternate<i32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i32>",
+  "core::simd::shuffles::alternate<i64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i64>",
+  "core::simd::shuffles::alternate<i64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-i64>",
+  "core::simd::shuffles::alternate<i8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-i8>",
+  "core::simd::shuffles::alternate<i8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i8>",
+  "core::simd::shuffles::alternate<u16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::alternate<u16, 4, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::alternate<u16, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::alternate<u16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::alternate<u32, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::alternate<u32, 2, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::alternate<u32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::alternate<u32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::alternate<u64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u64>",
+  "core::simd::shuffles::alternate<u64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-u64>",
+  "core::simd::shuffles::alternate<u8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::alternate<u8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::alternate<u8, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::alternate<u8, 8, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::recount<i16, 16, 8>",
+  "core::simd::shuffles::recount<i16, 8, 16>",
+  "core::simd::shuffles::recount<i32, 4, 8>",
+  "core::simd::shuffles::recount<i32, 8, 4>",
+  "core::simd::shuffles::recount<i64, 2, 4>",
+  "core::simd::shuffles::recount<i64, 4, 2>",
+  "core::simd::shuffles::recount<i8, 16, 32>",
+  "core::simd::shuffles::recount<i8, 32, 16>",
+  "core::simd::shuffles::recount<u16, 16, 4>",
+  "core::simd::shuffles::recount<u16, 16, 8>",
+  "core::simd::shuffles::recount<u16, 4, 16>",
+  "core::simd::shuffles::recount<u16, 4, 8>",
+  "core::simd::shuffles::recount<u16, 8, 16>",
+  "core::simd::shuffles::recount<u16, 8, 4>",
+  "core::simd::shuffles::recount<u32, 2, 4>",
+  "core::simd::shuffles::recount<u32, 2, 8>",
+  "core::simd::shuffles::recount<u32, 4, 2>",
+  "core::simd::shuffles::recount<u32, 4, 8>",
+  "core::simd::shuffles::recount<u32, 8, 2>",
+  "core::simd::shuffles::recount<u32, 8, 4>",
+  "core::simd::shuffles::recount<u64, 2, 4>",
+  "core::simd::shuffles::recount<u64, 4, 2>",
+  "core::simd::shuffles::recount<u8, 16, 32>",
+  "core::simd::shuffles::recount<u8, 16, 8>",
+  "core::simd::shuffles::recount<u8, 32, 16>",
+  "core::simd::shuffles::recount<u8, 32, 8>",
+  "core::simd::shuffles::recount<u8, 8, 16>",
+  "core::simd::shuffles::recount<u8, 8, 32>",
+  "core::simd::shuffles::reversed<i16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i16>",
+  "core::simd::shuffles::reversed<i16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i16>",
+  "core::simd::shuffles::reversed<i32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i32>",
+  "core::simd::shuffles::reversed<i32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i32>",
+  "core::simd::shuffles::reversed<i64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i64>",
+  "core::simd::shuffles::reversed<i64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-i64>",
+  "core::simd::shuffles::reversed<i8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-i8>",
+  "core::simd::shuffles::reversed<i8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i8>",
+  "core::simd::shuffles::reversed<u16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::reversed<u16, 4, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::reversed<u16, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::reversed<u16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::reversed<u32, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::reversed<u32, 2, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::reversed<u32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::reversed<u32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::reversed<u64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u64>",
+  "core::simd::shuffles::reversed<u64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-u64>",
+  "core::simd::shuffles::reversed<u8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::reversed<u8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::reversed<u8, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::reversed<u8, 8, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::rotated<i16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i16>",
+  "core::simd::shuffles::rotated<i16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i16>",
+  "core::simd::shuffles::rotated<i32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i32>",
+  "core::simd::shuffles::rotated<i32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i32>",
+  "core::simd::shuffles::rotated<i64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i64>",
+  "core::simd::shuffles::rotated<i64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-i64>",
+  "core::simd::shuffles::rotated<i8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-i8>",
+  "core::simd::shuffles::rotated<i8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i8>",
+  "core::simd::shuffles::rotated<u16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::rotated<u16, 4, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::rotated<u16, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::rotated<u16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::rotated<u32, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::rotated<u32, 2, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::rotated<u32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::rotated<u32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::rotated<u64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u64>",
+  "core::simd::shuffles::rotated<u64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-u64>",
+  "core::simd::shuffles::rotated<u8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::rotated<u8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::rotated<u8, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::rotated<u8, 8, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::woven<i16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i16>",
+  "core::simd::shuffles::woven<i16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i16>",
+  "core::simd::shuffles::woven<i32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i32>",
+  "core::simd::shuffles::woven<i32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i32>",
+  "core::simd::shuffles::woven<i64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i64>",
+  "core::simd::shuffles::woven<i64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-i64>",
+  "core::simd::shuffles::woven<i8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-i8>",
+  "core::simd::shuffles::woven<i8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i8>",
+  "core::simd::shuffles::woven<u16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::woven<u16, 4, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::woven<u16, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::woven<u16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::woven<u32, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::woven<u32, 2, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::woven<u32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::woven<u32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::woven<u64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u64>",
+  "core::simd::shuffles::woven<u64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-u64>",
+  "core::simd::shuffles::woven<u8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::woven<u8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::woven<u8, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::woven<u8, 8, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/boundary_py"]
 c = true
 unreached = [
-  "f10262.to_mut_array",
-  "f10510.recount",
-  "f10571.recount",
-  "f10512.recount",
-  "f10513.recount",
-  "f10592.recount",
-  "f10515.recount",
-  "f10533.recount",
-  "f10534.recount",
-  "f10554.recount",
-  "f10556.recount",
-  "f10630.recount",
-  "f10632.recount",
-  "f10568.recount",
-  "f10570.recount",
-  "f10573.recount",
-  "f10591.recount",
-  "f10616.recount",
-  "f10618.recount",
-  "f10633.recount",
-  "f10694.recount",
-  "f10635.recount",
-  "f10653.recount",
-  "f10654.recount",
-  "f10678.recount",
-  "f10680.recount",
-  "f10696.recount",
-  "f10726.recount",
-  "f10728.recount",
-  "f11837.to_mut_array",
-  "f2507.empty_mut",
-  "f2508.to_mut_array",
-  "f2514.to_mut_array",
-  "f2589.to_mut_array",
-  "f3352.to_mut_array",
-  "f4044.swap_bytes",
-  "f9670.reversed",
-  "f9671.reversed",
-  "f9672.rotated",
-  "f9673.rotated",
-  "f9675.woven",
-  "f9676.woven",
-  "f9678.alternate",
-  "f9679.alternate",
-  "f9694.reversed",
-  "f9696.rotated",
-  "f9699.woven",
-  "f9702.alternate",
-  "f9751.reversed",
-  "f9753.rotated",
-  "f9756.woven",
-  "f9722.alternate",
-  "f9714.reversed",
-  "f9716.rotated",
-  "f9719.woven",
-  "f9746.alternate",
-  "f9788.reversed",
-  "f9790.rotated",
-  "f9793.woven",
-  "f9795.alternate",
-  "f9739.reversed",
-  "f9763.reversed",
-  "f9741.rotated",
-  "f9765.rotated",
-  "f9744.woven",
-  "f9768.woven",
-  "f9758.alternate",
-  "f9771.alternate",
-  "f9764.reversed",
-  "f9766.rotated",
-  "f9769.woven",
-  "f9772.alternate",
-  "f9804.reversed",
-  "f9806.rotated",
-  "f9809.woven",
-  "f9811.alternate",
-  "f9822.reversed",
-  "f9824.rotated",
-  "f9827.woven",
-  "f9829.alternate",
-  "f9834.reversed",
-  "f9836.rotated",
-  "f9839.woven",
-  "f9841.alternate",
-  "f9846.reversed",
-  "f9847.reversed",
-  "f9848.rotated",
-  "f9849.rotated",
-  "f9851.woven",
-  "f9852.woven",
-  "f9854.alternate",
-  "f9855.alternate",
-  "f9872.reversed",
-  "f9874.rotated",
-  "f9877.woven",
-  "f9879.alternate",
-  "f9888.reversed",
-  "f9890.rotated",
-  "f9893.woven",
-  "f9895.alternate",
-  "f9906.reversed",
-  "f9908.rotated",
-  "f9911.woven",
-  "f9913.alternate",
-  "f9918.reversed",
-  "f9920.rotated",
-  "f9923.woven",
-  "f9925.alternate",
-  "f9931.reversed",
-  "f9933.rotated",
-  "f9936.woven",
-  "f9938.alternate",
-  "f9948.reversed",
-  "f9950.rotated",
-  "f9953.woven",
-  "f9955.alternate",
-  "f9966.reversed",
-  "f9968.rotated",
-  "f9971.woven",
-  "f9973.alternate",
-  "f9978.reversed",
-  "f9980.rotated",
-  "f9983.woven",
-  "f9985.alternate",
-  "s1230.LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::simd::shuffles::alternate<i16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i16>",
+  "core::simd::shuffles::alternate<i16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i16>",
+  "core::simd::shuffles::alternate<i32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i32>",
+  "core::simd::shuffles::alternate<i32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i32>",
+  "core::simd::shuffles::alternate<i64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i64>",
+  "core::simd::shuffles::alternate<i64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-i64>",
+  "core::simd::shuffles::alternate<i8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-i8>",
+  "core::simd::shuffles::alternate<i8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i8>",
+  "core::simd::shuffles::alternate<u16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::alternate<u16, 4, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::alternate<u16, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::alternate<u16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::alternate<u32, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::alternate<u32, 2, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::alternate<u32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::alternate<u32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::alternate<u64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u64>",
+  "core::simd::shuffles::alternate<u64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-u64>",
+  "core::simd::shuffles::alternate<u8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::alternate<u8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::alternate<u8, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::alternate<u8, 8, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::recount<i16, 16, 8>",
+  "core::simd::shuffles::recount<i16, 8, 16>",
+  "core::simd::shuffles::recount<i32, 4, 8>",
+  "core::simd::shuffles::recount<i32, 8, 4>",
+  "core::simd::shuffles::recount<i64, 2, 4>",
+  "core::simd::shuffles::recount<i64, 4, 2>",
+  "core::simd::shuffles::recount<i8, 16, 32>",
+  "core::simd::shuffles::recount<i8, 32, 16>",
+  "core::simd::shuffles::recount<u16, 16, 4>",
+  "core::simd::shuffles::recount<u16, 16, 8>",
+  "core::simd::shuffles::recount<u16, 4, 16>",
+  "core::simd::shuffles::recount<u16, 4, 8>",
+  "core::simd::shuffles::recount<u16, 8, 16>",
+  "core::simd::shuffles::recount<u16, 8, 4>",
+  "core::simd::shuffles::recount<u32, 2, 4>",
+  "core::simd::shuffles::recount<u32, 2, 8>",
+  "core::simd::shuffles::recount<u32, 4, 2>",
+  "core::simd::shuffles::recount<u32, 4, 8>",
+  "core::simd::shuffles::recount<u32, 8, 2>",
+  "core::simd::shuffles::recount<u32, 8, 4>",
+  "core::simd::shuffles::recount<u64, 2, 4>",
+  "core::simd::shuffles::recount<u64, 4, 2>",
+  "core::simd::shuffles::recount<u8, 16, 32>",
+  "core::simd::shuffles::recount<u8, 16, 8>",
+  "core::simd::shuffles::recount<u8, 32, 16>",
+  "core::simd::shuffles::recount<u8, 32, 8>",
+  "core::simd::shuffles::recount<u8, 8, 16>",
+  "core::simd::shuffles::recount<u8, 8, 32>",
+  "core::simd::shuffles::reversed<i16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i16>",
+  "core::simd::shuffles::reversed<i16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i16>",
+  "core::simd::shuffles::reversed<i32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i32>",
+  "core::simd::shuffles::reversed<i32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i32>",
+  "core::simd::shuffles::reversed<i64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i64>",
+  "core::simd::shuffles::reversed<i64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-i64>",
+  "core::simd::shuffles::reversed<i8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-i8>",
+  "core::simd::shuffles::reversed<i8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i8>",
+  "core::simd::shuffles::reversed<u16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::reversed<u16, 4, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::reversed<u16, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::reversed<u16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::reversed<u32, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::reversed<u32, 2, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::reversed<u32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::reversed<u32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::reversed<u64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u64>",
+  "core::simd::shuffles::reversed<u64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-u64>",
+  "core::simd::shuffles::reversed<u8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::reversed<u8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::reversed<u8, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::reversed<u8, 8, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::rotated<i16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i16>",
+  "core::simd::shuffles::rotated<i16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i16>",
+  "core::simd::shuffles::rotated<i32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i32>",
+  "core::simd::shuffles::rotated<i32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i32>",
+  "core::simd::shuffles::rotated<i64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i64>",
+  "core::simd::shuffles::rotated<i64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-i64>",
+  "core::simd::shuffles::rotated<i8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-i8>",
+  "core::simd::shuffles::rotated<i8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i8>",
+  "core::simd::shuffles::rotated<u16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::rotated<u16, 4, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::rotated<u16, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::rotated<u16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::rotated<u32, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::rotated<u32, 2, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::rotated<u32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::rotated<u32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::rotated<u64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u64>",
+  "core::simd::shuffles::rotated<u64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-u64>",
+  "core::simd::shuffles::rotated<u8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::rotated<u8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::rotated<u8, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::rotated<u8, 8, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::woven<i16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i16>",
+  "core::simd::shuffles::woven<i16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i16>",
+  "core::simd::shuffles::woven<i32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-i32>",
+  "core::simd::shuffles::woven<i32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i32>",
+  "core::simd::shuffles::woven<i64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-i64>",
+  "core::simd::shuffles::woven<i64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-i64>",
+  "core::simd::shuffles::woven<i8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-i8>",
+  "core::simd::shuffles::woven<i8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-i8>",
+  "core::simd::shuffles::woven<u16, 16, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::woven<u16, 4, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::woven<u16, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u16>",
+  "core::simd::shuffles::woven<u16, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u16>",
+  "core::simd::shuffles::woven<u32, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::woven<u32, 2, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::woven<u32, 4, 8, impl core::simd::shuffles::impl-Shuffles-8-for-u32>",
+  "core::simd::shuffles::woven<u32, 8, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u32>",
+  "core::simd::shuffles::woven<u64, 2, 4, impl core::simd::shuffles::impl-Shuffles-4-for-u64>",
+  "core::simd::shuffles::woven<u64, 4, 2, impl core::simd::shuffles::impl-Shuffles-2-for-u64>",
+  "core::simd::shuffles::woven<u8, 16, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::simd::shuffles::woven<u8, 32, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::woven<u8, 8, 16, impl core::simd::shuffles::impl-Shuffles-16-for-u8>",
+  "core::simd::shuffles::woven<u8, 8, 32, impl core::simd::shuffles::impl-Shuffles-32-for-u8>",
+  "core::slice::views::empty_mut<non_null>",
+  "core::slice::views::to_mut_array<non_null, 1>",
+  "core::slice::views::to_mut_array<non_null, 2>",
+  "core::slice::views::to_mut_array<non_null, 3>",
+  "core::slice::views::to_mut_array<non_null, 6>",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/collections"]
 unreached = [
-  "f1221.empty_mut",
-  "f1222.to_mut_array",
-  "f1232.to_mut_array",
-  "f159.swap_values",
-  "s3.LEDGER",
+  "core::mem::swapping::swap_values<collections::shared::Large>",
+  "core::slice::views::empty_mut<u8>",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/collections".wasm32]
 web = true
 unreached = [
-  "f1246.empty_mut",
-  "f1247.to_mut_array",
-  "f1257.to_mut_array",
-  "f165.swap_values",
-  "s3.LEDGER",
+  "core::mem::swapping::swap_values<collections::shared::Large>",
+  "core::slice::views::empty_mut<u8>",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/courier_c"]
 c = true
-unreached = ["f420.swap_bytes", "s10.LEDGER"]
+unreached = ["core::mem::swapping::swap_bytes", "static alloc::alloc::LEDGER"]
 
 ["rattle/courier_kt"]
 c = true
-unreached = ["f392.swap_bytes", "s8.LEDGER"]
+unreached = ["core::mem::swapping::swap_bytes", "static alloc::alloc::LEDGER"]
 
 ["rattle/courier_node"]
 c = true
 unreached = [
-  "f350.swap_bytes",
-  "f889.to_mut_array",
-  "f1071.to_mut_array",
-  "s32.LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/courier_py"]
 c = true
 unreached = [
-  "f1122.to_mut_array",
-  "f1496.to_mut_array",
-  "f448.empty_mut",
-  "f449.to_mut_array",
-  "f614.swap_bytes",
-  "s112.LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::empty_mut<non_null>",
+  "core::slice::views::to_mut_array<non_null, 1>",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/cpython_cases"]
 c = true
 unreached = [
-  "f1280.to_mut_array",
-  "f507.empty_mut",
-  "f508.to_mut_array",
-  "f617.swap_bytes",
-  "f949.empty_mut",
-  "f950.to_mut_array",
-  "s80.LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::empty_mut<non_null>",
+  "core::slice::views::empty_mut<u8>",
+  "core::slice::views::to_mut_array<non_null, 1>",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/cpython_models"]
@@ -892,7 +932,7 @@ untranslated = [
   "fanout::export::impl-Publisher::close",
   "fanout::export::impl-Publisher::publish",
 ]
-unreached = ["f237.swap_bytes", "s7.LEDGER"]
+unreached = ["core::mem::swapping::swap_bytes", "static alloc::alloc::LEDGER"]
 
 ["rattle/fanout".wasm32]
 untranslated = [
@@ -905,33 +945,37 @@ untranslated = [
   "fanout::export::impl-Publisher::publish",
   "fanout::export::impl-Subscription::poll",
 ]
-unreached = ["f70.swap_bytes", "s0.LEDGER"]
+unreached = ["core::mem::swapping::swap_bytes", "static alloc::alloc::LEDGER"]
 
 ["rattle/ffi_cases"]
 c = true
-unreached = ["f580.swap_bytes", "s1.LEDGER"]
+unreached = ["core::mem::swapping::swap_bytes", "static alloc::alloc::LEDGER"]
 
 ["rattle/gates_kt"]
 c = true
-unreached = ["f1008.swap_bytes", "s9.LEDGER"]
+unreached = ["core::mem::swapping::swap_bytes", "static alloc::alloc::LEDGER"]
 
 ["rattle/kept"]
-unreached = ["s0.LEDGER"]
+unreached = ["static alloc::alloc::LEDGER"]
 
 ["rattle/kept".wasm32]
-unreached = ["s0.LEDGER"]
+unreached = ["static alloc::alloc::LEDGER"]
 
 ["rattle/kept_c"]
 c = true
-unreached = ["f1682.to_mut_array", "f1032.swap_bytes", "s13.LEDGER"]
+unreached = [
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
+]
 
 ["rattle/kept_node"]
 c = true
 unreached = [
-  "f1156.to_mut_array",
-  "f1499.to_mut_array",
-  "f641.swap_bytes",
-  "s83.LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/lent"]
@@ -940,7 +984,7 @@ untranslated = [
   "lent::cases::impl-Tally::add",
   "lent::cases::sum_after",
 ]
-unreached = ["s0.LEDGER"]
+unreached = ["static alloc::alloc::LEDGER"]
 
 ["rattle/lent".wasm32]
 untranslated = [
@@ -948,14 +992,14 @@ untranslated = [
   "lent::cases::impl-Tally::add",
   "lent::cases::sum_after",
 ]
-unreached = ["s0.LEDGER"]
+unreached = ["static alloc::alloc::LEDGER"]
 
 ["rattle/lent_c"]
 c = true
-unreached = ["f983.swap_bytes", "s12.LEDGER"]
+unreached = ["core::mem::swapping::swap_bytes", "static alloc::alloc::LEDGER"]
 
 ["rattle/lock_free"]
-unreached = ["f234.swap_bytes", "s1.LEDGER"]
+unreached = ["core::mem::swapping::swap_bytes", "static alloc::alloc::LEDGER"]
 
 ["rattle/lock_free".wasm32]
 untranslated = [
@@ -970,7 +1014,7 @@ untranslated = [
   "lock_free::ring::impl-Reader::read",
   "lock_free::ring::impl-Writer::push",
 ]
-unreached = ["f104.swap_bytes", "s1.LEDGER"]
+unreached = ["core::mem::swapping::swap_bytes", "static alloc::alloc::LEDGER"]
 
 ["rattle/fir"]
 
@@ -980,173 +1024,208 @@ unreached = ["f104.swap_bytes", "s1.LEDGER"]
 untranslated = ["loudness::levels::amplitudes", "loudness::levels::decibels"]
 
 ["rattle/mir2rs_portability"]
-unreached = ["s3.LEDGER"]
+unreached = ["static alloc::alloc::LEDGER"]
 
 ["rattle/mir2rs_portability".wasm32]
-unreached = ["s3.LEDGER"]
+unreached = ["static alloc::alloc::LEDGER"]
 
 ["rattle/native_relay/shard"]
 unreached = [
-  "f12483.to_mut_array",
-  "f18585.to_mut_array",
-  "f779.swap_bytes",
-  "s15.LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/native_relay/shard".wasm32]
 unreached = [
-  "f12483.to_mut_array",
-  "f18585.to_mut_array",
-  "f352.overflow",
-  "f779.swap_bytes",
-  "s15.LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::num::overflow::impl-Overflow-for-usize::overflow",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/simd_tiles"]
 native = ["linux-arm64"]
 simd = true
-unreached = ["f18.empty_mut"]
+unreached = ["core::slice::views::empty_mut<u8>"]
 
 ["rattle/simd_tiles".wasm32]
-unreached = ["f18.empty_mut"]
+unreached = ["core::slice::views::empty_mut<u8>"]
 
 ["rattle/slab"]
-unreached = ["s3.LEDGER"]
+unreached = ["static alloc::alloc::LEDGER"]
 
 ["rattle/slab".wasm32]
-unreached = ["f229.overflow", "s3.LEDGER"]
+unreached = [
+  "core::num::overflow::impl-Overflow-for-usize::overflow",
+  "static alloc::alloc::LEDGER",
+]
 
 ["rattle/slab_kt"]
 c = true
-unreached = ["f1063.swap_bytes", "s9.LEDGER"]
+unreached = ["core::mem::swapping::swap_bytes", "static alloc::alloc::LEDGER"]
 
 ["rattle/slab_node"]
 c = true
 unreached = [
-  "f1661.to_mut_array",
-  "f1870.to_mut_array",
-  "f894.swap_bytes",
-  "s115.LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/slab_py"]
 c = true
 unreached = [
-  "f1165.swap_bytes",
-  "f2013.to_mut_array",
-  "f2492.to_mut_array",
-  "f696.empty_mut",
-  "f697.to_mut_array",
-  "f904.to_mut_array",
-  "f942.to_mut_array",
-  "s306.LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::empty_mut<non_null>",
+  "core::slice::views::to_mut_array<non_null, 1>",
+  "core::slice::views::to_mut_array<non_null, 2>",
+  "core::slice::views::to_mut_array<non_null, 3>",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/snek_archive"]
-unreached = ["f195.to_mut_array", "f344.swap_bytes", "f361.to_mut_array"]
+unreached = [
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "core::slice::views::to_mut_array<u8, 64>",
+]
 
 ["rattle/snek_archive".wasm32]
-unreached = ["f195.to_mut_array", "f344.swap_bytes", "f361.to_mut_array"]
+unreached = [
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "core::slice::views::to_mut_array<u8, 64>",
+]
 
 ["rattle/snek_cli"]
 unreached = [
-  "f504.empty_mut",
-  "f505.to_mut_array",
-  "f722.to_mut_array",
-  "s28.LEDGER",
+  "core::slice::views::empty_mut<u8>",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/snek_cli".wasm32]
 unreached = [
-  "f504.empty_mut",
-  "f505.to_mut_array",
-  "f722.to_mut_array",
-  "s28.LEDGER",
+  "core::slice::views::empty_mut<u8>",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/snek_json"]
 unreached = [
-  "f189.empty_mut",
-  "f190.to_mut_array",
-  "f369.to_mut_array",
-  "f462.to_mut_array",
-  "s14.LEDGER",
+  "core::slice::views::empty_mut<u8>",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "core::slice::views::to_mut_array<u8, 8>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/snek_json".wasm32]
 unreached = [
-  "f189.empty_mut",
-  "f190.to_mut_array",
-  "f369.to_mut_array",
-  "f462.to_mut_array",
-  "s14.LEDGER",
+  "core::slice::views::empty_mut<u8>",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "core::slice::views::to_mut_array<u8, 8>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/snek_ledger"]
-unreached = ["f279.to_mut_array", "f326.to_mut_array", "s1.LEDGER"]
+unreached = [
+  "core::slice::views::to_mut_array<u8, 4>",
+  "core::slice::views::to_mut_array<u8, 64>",
+  "static alloc::alloc::LEDGER",
+]
 
 ["rattle/snek_ledger".wasm32]
-unreached = ["f279.to_mut_array", "f326.to_mut_array", "s1.LEDGER"]
+unreached = [
+  "core::slice::views::to_mut_array<u8, 4>",
+  "core::slice::views::to_mut_array<u8, 64>",
+  "static alloc::alloc::LEDGER",
+]
 
 ["rattle/snek_manifest"]
 unreached = [
-  "f1405.to_mut_array",
-  "f1530.to_mut_array",
-  "f2185.to_mut_array",
-  "f2893.to_mut_array",
-  "f972.swap_bytes",
-  "s50.LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "core::slice::views::to_mut_array<u8, 4>",
+  "core::slice::views::to_mut_array<u8, 64>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/snek_manifest".wasm32]
 unreached = [
-  "f1405.to_mut_array",
-  "f1530.to_mut_array",
-  "f2185.to_mut_array",
-  "f2893.to_mut_array",
-  "f972.swap_bytes",
-  "s50.LEDGER",
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "core::slice::views::to_mut_array<u8, 4>",
+  "core::slice::views::to_mut_array<u8, 64>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/snek_plan"]
-unreached = ["f526.to_mut_array", "f612.to_mut_array", "s4.LEDGER"]
+unreached = [
+  "core::slice::views::to_mut_array<u8, 4>",
+  "core::slice::views::to_mut_array<u8, 64>",
+  "static alloc::alloc::LEDGER",
+]
 
 ["rattle/snek_plan".wasm32]
-unreached = ["f526.to_mut_array", "f612.to_mut_array", "s4.LEDGER"]
+unreached = [
+  "core::slice::views::to_mut_array<u8, 4>",
+  "core::slice::views::to_mut_array<u8, 64>",
+  "static alloc::alloc::LEDGER",
+]
 
 ["rattle/snek_schedule"]
-unreached = ["s0.LEDGER"]
+unreached = ["static alloc::alloc::LEDGER"]
 
 ["rattle/snek_schedule".wasm32]
-unreached = ["s0.LEDGER"]
+unreached = ["static alloc::alloc::LEDGER"]
 
 ["rattle/snek_standing"]
-unreached = ["f637.to_mut_array", "f918.to_mut_array", "s2.LEDGER"]
+unreached = [
+  "core::slice::views::to_mut_array<u8, 4>",
+  "core::slice::views::to_mut_array<u8, 64>",
+  "static alloc::alloc::LEDGER",
+]
 
 ["rattle/snek_standing".wasm32]
-unreached = ["f637.to_mut_array", "f918.to_mut_array", "s2.LEDGER"]
+unreached = [
+  "core::slice::views::to_mut_array<u8, 4>",
+  "core::slice::views::to_mut_array<u8, 64>",
+  "static alloc::alloc::LEDGER",
+]
 
 ["rattle/snek_toml"]
 unreached = [
-  "f236.empty_mut",
-  "f237.to_mut_array",
-  "f473.to_mut_array",
-  "f62.overflow",
-  "f769.to_mut_array",
-  "s10.LEDGER",
+  "core::num::overflow::impl-Overflow-for-u64::overflow",
+  "core::slice::views::empty_mut<u8>",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "core::slice::views::to_mut_array<u8, 8>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/snek_toml".wasm32]
 unreached = [
-  "f236.empty_mut",
-  "f237.to_mut_array",
-  "f473.to_mut_array",
-  "f769.to_mut_array",
-  "s10.LEDGER",
+  "core::slice::views::empty_mut<u8>",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "core::slice::views::to_mut_array<u8, 8>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/snek_zstd"]
-unreached = ["f110.overflow"]
+unreached = ["core::num::overflow::impl-Overflow-for-u64::overflow"]
 
 ["rattle/snek_zstd".wasm32]
 web = true
@@ -1159,7 +1238,7 @@ untranslated = [
   "wait::export::impl-Numbers::poll_pop",
   "wait::export::impl-Numbers::poll_push",
 ]
-unreached = ["f267.swap_bytes", "s0.LEDGER"]
+unreached = ["core::mem::swapping::swap_bytes", "static alloc::alloc::LEDGER"]
 
 ["rattle/wait".wasm32]
 untranslated = [
@@ -1188,7 +1267,7 @@ untranslated = [
 ]
 
 ["rattle/waits"]
-unreached = ["s2.LEDGER"]
+unreached = ["static alloc::alloc::LEDGER"]
 
 ["rattle/waits".wasm32]
 untranslated = [
@@ -1202,32 +1281,36 @@ untranslated = [
   "waits::gate::live",
   "waits::lists::impl-Exporter-a::left",
 ]
-unreached = ["s1.LEDGER"]
+unreached = ["static alloc::alloc::LEDGER"]
 
 ["rattle/waits_py"]
 c = true
 unreached = [
-  "f1148.swap_bytes",
-  "f2084.empty_mut",
-  "f2085.to_mut_array",
-  "f2245.write_u64",
-  "f2646.to_mut_array",
-  "f714.empty_mut",
-  "f715.to_mut_array",
-  "f759.to_mut_array",
-  "f795.to_mut_array",
-  "s282.LEDGER",
+  "core::hash::hasher::Hasher::write_u64<core::hash::sip::DefaultHasher, impl core::hash::sip::impl-Hasher-for-DefaultHasher>",
+  "core::mem::swapping::swap_bytes",
+  "core::slice::views::empty_mut<non_null>",
+  "core::slice::views::empty_mut<u8>",
+  "core::slice::views::to_mut_array<non_null, 1>",
+  "core::slice::views::to_mut_array<non_null, 2>",
+  "core::slice::views::to_mut_array<non_null, 3>",
+  "core::slice::views::to_mut_array<u8, 16>",
+  "core::slice::views::to_mut_array<u8, 32>",
+  "static alloc::alloc::LEDGER",
 ]
 
 ["rattle/worker"]
-unreached = ["f346.swap_bytes", "s7.LEDGER"]
+unreached = ["core::mem::swapping::swap_bytes", "static alloc::alloc::LEDGER"]
 
 ["rattle/worker".wasm32]
-unreached = ["f190.overflow", "f346.swap_bytes", "s7.LEDGER"]
+unreached = [
+  "core::mem::swapping::swap_bytes",
+  "core::num::overflow::impl-Overflow-for-usize::overflow",
+  "static alloc::alloc::LEDGER",
+]
 
 ["rattle/views"]
 native = ["linux-arm64"]
-unreached = ["s2.LEDGER"]
+unreached = ["static alloc::alloc::LEDGER"]
 
 ["rattle/views".wasm32]
-unreached = ["s2.LEDGER"]
+unreached = ["static alloc::alloc::LEDGER"]

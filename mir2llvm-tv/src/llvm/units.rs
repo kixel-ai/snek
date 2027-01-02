@@ -32,13 +32,18 @@ impl<'a> Program<'a> {
         let mut common = Vec::new();
         let mut local = HashSet::new();
         let mut uses = HashSet::new();
+        let mut comment: Option<&'a str> = None;
         let mut rest = text;
         while !rest.is_empty() {
             let start = rest;
             let (line, next) = rest.split_once('\n').unwrap_or((rest, ""));
             rest = next;
-            if line.is_empty() || line.starts_with("; ") {
-                self.text.push_str(line);
+            if line.starts_with("; ") {
+                comment = Some(line);
+                continue;
+            }
+            if line.is_empty() {
+                comment = None;
                 self.text.push('\n');
                 continue;
             }
@@ -47,6 +52,7 @@ impl<'a> Program<'a> {
                 || line.starts_with("attributes ")
                 || line.starts_with('!')
             {
+                comment = None;
                 common.push(line);
                 if unit == 0 {
                     self.text.push_str(line);
@@ -61,6 +67,7 @@ impl<'a> Program<'a> {
                 }
                 continue;
             }
+            let item_comment = comment.take();
             let mut symbols = names(line)?;
             let name = symbols
                 .next()
@@ -124,6 +131,10 @@ impl<'a> Program<'a> {
                 };
             if self.homes.insert(name.clone(), (unit, value)).is_some() {
                 return Err(format!("duplicate strong definition of {name}"));
+            }
+            if let Some(comment) = item_comment {
+                self.text.push_str(comment);
+                self.text.push('\n');
             }
             self.text.push_str(prefix);
             self.text.push_str(link);

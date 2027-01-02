@@ -149,6 +149,14 @@ impl TypeTable {
         text
     }
 
+    pub fn canonical_name(&self, id: MonoTypeId) -> String {
+        rattle_ir::types::canonical_name(&self.types, id)
+    }
+
+    pub fn canonical_names(&self, arguments: &[MonoTypeId]) -> String {
+        rattle_ir::types::canonical_names(&self.types, arguments)
+    }
+
     pub fn resolve(&self, ty: Ty, environment: &Environment) -> Result<MonoTypeId> {
         match ty.known() {
             Ok(it) => self.find(&it),
