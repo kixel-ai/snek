@@ -3259,17 +3259,18 @@ fn a_byte_that_nothing_set() {
 #[test]
 fn unreached_keys_are_stable_monomorphization_unique_and_fail_closed_on_collision() {
     let base_mir = "
-        static t::DEAD_STATIC: u32 = 7:u32
-        fn t::dead<T>(_0: t0) -> t0 { return _0 }
+        static t::DEAD_STATIC: u32 { initial 7:u32 }
+        fn t::dead<t0>(_0: t0) -> t0 { return _0 }
         fn t::f(_0: u32) -> u32 {
+            term t0 = u8 term t1 = u16
             let _1: u8 let _2: u16 let _3: non_null let _4: u32
-            if false:bool {
-                _1 = call t::dead<u8>(1:u8)
-                _2 = call t::dead<u16>(2:u16)
+            cond 0:bool {
+                _1 = call t::dead<t0>(1:u8)
+                _2 = call t::dead<t1>(2:u16)
                 _3 = static_pointer t::DEAD_STATIC
                 _4 = load *(_3: u32)
                 return _4
-            } else {}
+            }
             return _0
         }
     ";
@@ -3296,26 +3297,28 @@ fn unreached_keys_are_stable_monomorphization_unique_and_fail_closed_on_collisio
 
     // Insert an unrelated helper and static before the dead branch to shift fNNN/sNNN counters.
     let shifted_mir = "
-        static t::LIVE_STATIC: u32 = 1:u32
-        static t::DEAD_STATIC: u32 = 7:u32
+        static t::LIVE_STATIC: u32 { initial 1:u32 }
+        static t::DEAD_STATIC: u32 { initial 7:u32 }
         fn t::live_helper(_0: u32) -> u32 {
-            let _1: non_null let _2: u32
-            _1 = static_pointer t::LIVE_STATIC
-            _2 = load *(_1: u32)
-            _2 = add.wrapping u32 _0, _2
-            return _2
+            let _1: u32
+            _1 = add.wrapping u32 _0, 1:u32
+            return _1
         }
-        fn t::dead<T>(_0: t0) -> t0 { return _0 }
+        fn t::dead<t0>(_0: t0) -> t0 { return _0 }
         fn t::f(_0: u32) -> u32 {
-            let _1: u8 let _2: u16 let _3: non_null let _4: u32
+            term t0 = u8 term t1 = u16
+            let _1: u8 let _2: u16 let _3: non_null let _4: u32 let _5: u32
+            _3 = static_pointer t::LIVE_STATIC
+            _5 = load *(_3: u32)
             _4 = call t::live_helper(_0)
-            if false:bool {
-                _1 = call t::dead<u8>(1:u8)
-                _2 = call t::dead<u16>(2:u16)
+            _4 = add.wrapping u32 _4, _5
+            cond 0:bool {
+                _1 = call t::dead<t0>(1:u8)
+                _2 = call t::dead<t1>(2:u16)
                 _3 = static_pointer t::DEAD_STATIC
                 _4 = load *(_3: u32)
                 return _4
-            } else {}
+            }
             return _4
         }
     ";
