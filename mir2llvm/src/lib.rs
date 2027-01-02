@@ -268,12 +268,35 @@ fn check(
     options: &Options,
     main: Option<&str>,
 ) -> Result<(), String> {
+    if options.facts() != Facts::NONE && matches!(program, Input::Unproved(_)) {
+        return Err("LLVM is told a fact only of a program whose proof is at hand".into());
+    }
+    check_common(program, request, options, main)
+}
+
+/// Like [`check`], for `mir2llvm::fuzz` only: permits `Facts` on unproved MIR strictly when
+/// `options.is_checked()` is true (every fact is tested at runtime via `@mir2llvm_holds` and
+/// never trusted as an LLVM assumption).
+pub(crate) fn check_for_fuzz(
+    program: Input,
+    request: &Request,
+    options: &Options,
+) -> Result<(), String> {
     if options.facts() != Facts::NONE
         && !options.is_checked()
         && matches!(program, Input::Unproved(_))
     {
         return Err("LLVM is told a fact only of a program whose proof is at hand".into());
     }
+    check_common(program, request, options, None)
+}
+
+fn check_common(
+    program: Input,
+    request: &Request,
+    options: &Options,
+    main: Option<&str>,
+) -> Result<(), String> {
     if options.target().is_wasm() && request.binding.is_some() {
         return Err("wasm32 cannot take a binding of C's".into());
     }

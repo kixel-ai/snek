@@ -138,7 +138,7 @@ pub fn translate<'p>(
     check_target(options.target().into())?;
     check_options(options, None)?;
     let own = Options::from(options);
-    crate::check(program, request, &own, None)?;
+    crate::check_for_fuzz(program, request, &own)?;
 
     let mut types = Types::new(program.program());
     if let Some(it) = request.binding {

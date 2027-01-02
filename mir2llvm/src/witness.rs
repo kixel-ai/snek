@@ -3,7 +3,9 @@
 use rattle_ir::pkg::VerifiedPackage;
 use rattle_ir::syntax::Program;
 
-/// A program that nothing says a proof of. It has a translation, but one without [`Facts`](crate::Facts).
+/// A program that nothing says a proof of. Standard translation APIs accept it only without [`Facts`](crate::Facts);
+/// [`crate::fuzz::translate`] is the dedicated tested-only path that checks facts dynamically (`is_checked = true`) without
+/// passing unchecked assumptions to LLVM.
 #[derive(Clone, Copy, Debug)]
 pub struct UnprovedProgram<'p>(&'p Program);
 

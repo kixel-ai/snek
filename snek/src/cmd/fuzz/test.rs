@@ -153,9 +153,35 @@ fn json_summary_reports_tested_tier_and_honest_instrumentation() {
 }
 
 #[test]
-fn parses_libfuzzer_run_counts_and_replay_ok() {
+fn parses_libfuzzer_run_counts_and_replay_status() {
     let sample = "#2\tINITED cov: 3\n#42\tNEW cov: 4\nDone 1234 runs in 0 second(s)\n";
     assert_eq!(parse_libfuzzer_runs(sample), 1234);
-    assert_eq!(parse_replay_ok("REPLAY_OK 7\n"), Some(7));
-    assert_eq!(parse_replay_ok("oops\n"), None);
+
+    let dir = tempfile::tempdir().unwrap();
+    let status_file = dir.path().join("status.bin");
+    // Missing or empty status file never misattributes a startup crash to seed 0.
+    assert_eq!(read_replay_status(&status_file), ReplayStatus::NotStarted);
+    fs::write(&status_file, []).unwrap();
+    assert_eq!(read_replay_status(&status_file), ReplayStatus::NotStarted);
+
+    let mut running = [0_u8; 16];
+    running[..8].copy_from_slice(&1_u64.to_le_bytes());
+    running[8..].copy_from_slice(&3_u64.to_le_bytes());
+    fs::write(&status_file, running).unwrap();
+    assert_eq!(read_replay_status(&status_file), ReplayStatus::Running(3));
+
+    let mut done = [0_u8; 16];
+    done[..8].copy_from_slice(&2_u64.to_le_bytes());
+    done[8..].copy_from_slice(&7_u64.to_le_bytes());
+    fs::write(&status_file, done).unwrap();
+    assert_eq!(read_replay_status(&status_file), ReplayStatus::Done(7));
+}
+
+#[test]
+fn read_capped_retains_trailing_bytes_past_limit() {
+    let mut payload = vec![b'A'; MAX_CAPTURE_BYTES + 128];
+    payload.extend_from_slice(b"TAIL_MARKER_END");
+    let captured = read_capped(Some(std::io::Cursor::new(payload)));
+    assert_eq!(captured.len(), MAX_CAPTURE_BYTES);
+    assert!(captured.ends_with("TAIL_MARKER_END"));
 }

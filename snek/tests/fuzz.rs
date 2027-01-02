@@ -214,9 +214,40 @@ fn positive_coverage_merge_minimize_and_replay_with_rs() {
         "expected crash input starting with SNE, got {crash_bytes:?}"
     );
 
-    // 2. Crash minimization shrinks a padded crashing seed down to the 3-byte trigger.
-    let padded_crash = repo.write("padded_crash.bin", b"SNE_extra_padding_bytes_123456");
+    // 1b. Re-running into the same artifacts directory still reports the crash artifact in JSON.
+    let (code, repeat_summary, stderr) = repo.fuzz_json(&[
+        "sample",
+        "parse_magic_crash",
+        "--runs",
+        "50000",
+        "--seed",
+        "1",
+        "--max-len",
+        "16",
+        "--rss-limit-mb",
+        "1024",
+        "--corpus",
+        corpus.to_str().unwrap(),
+        "--artifacts",
+        artifacts.to_str().unwrap(),
+    ]);
+    assert_eq!(
+        code, 1,
+        "expected repeat crash:\n{repeat_summary}\n{stderr}"
+    );
+    assert!(
+        !repeat_summary["artifacts"].as_array().unwrap().is_empty(),
+        "repeat crash into reused --artifacts must still report artifact: {repeat_summary}"
+    );
+
+    // 2. Crash minimization shrinks a padded crashing seed down to the 3-byte trigger, and
+    //    never deletes its input or prior artifacts (even when input lives inside --artifacts or
+    //    a later minimization fails).
     let min_dir = repo.at().join("min_artifacts");
+    let padded_crash = repo.write(
+        "min_artifacts/minimized-crash",
+        b"SNE_extra_padding_bytes_123456",
+    );
     let (code, min_summary, stderr) = repo.fuzz_json(&[
         "sample",
         "parse_magic_crash",
@@ -232,12 +263,38 @@ fn positive_coverage_merge_minimize_and_replay_with_rs() {
         min_dir.to_str().unwrap(),
     ]);
     assert_eq!(code, 0, "minimize failed:\n{min_summary}\n{stderr}");
+    assert!(
+        padded_crash.is_file(),
+        "minimization must not delete its input crash file"
+    );
     let min_artifacts = min_summary["artifacts"].as_array().unwrap();
     assert!(!min_artifacts.is_empty(), "{min_summary}");
-    let minimized_bytes = fs::read(min_artifacts[0].as_str().unwrap()).unwrap();
+    let min_path = PathBuf::from(min_artifacts[0].as_str().unwrap());
+    let minimized_bytes = fs::read(&min_path).unwrap();
     assert!(
         minimized_bytes.len() <= 3 && minimized_bytes == b"SNE",
         "expected minimized crash `SNE`, got {minimized_bytes:?}"
+    );
+    // Failed minimization of a non-crashing seed preserves the previously published artifact.
+    let non_crash = repo.write("non_crash.bin", b"not_a_crash");
+    let (fail_min_code, _, _) = repo.fuzz_json(&[
+        "sample",
+        "parse_magic_crash",
+        "--minimize",
+        non_crash.to_str().unwrap(),
+        "--runs",
+        "20",
+        "--seed",
+        "1",
+        "--rss-limit-mb",
+        "1024",
+        "--artifacts",
+        min_dir.to_str().unwrap(),
+    ]);
+    assert_eq!(fail_min_code, 1, "non-crashing input should fail minimize");
+    assert!(
+        min_path.is_file(),
+        "failed minimization must preserve prior minimized artifact"
     );
 
     // 3. Corpus merge deduplicates redundant seeds into a smaller merged corpus.
@@ -338,12 +395,19 @@ fn planted_strict_arithmetic_overflow_without_oob_is_caught_and_clean_passes() {
     assert!(!found.is_empty(), "expected crash artifact: {summary}");
     let crash = found[0].as_str().unwrap();
 
-    // Deterministic replay + --with-rs both catch the crash artifact.
+    // Deterministic directory replay + --with-rs catches a plain corpus seed and saves a
+    // crash reproducer into `--artifacts`.
+    let replay_corpus = repo.at().join("replay_corpus");
+    let replay_artifacts = repo.at().join("replay_artifacts");
+    repo.write("replay_corpus/00_safe", [10_u8, 20_u8]);
+    repo.write("replay_corpus/01_overflow", [200_u8, 100_u8]);
     let (code, replay, stderr) = repo.fuzz_json(&[
         "arith",
         "buggy_add",
         "--replay",
-        crash,
+        replay_corpus.to_str().unwrap(),
+        "--artifacts",
+        replay_artifacts.to_str().unwrap(),
         "--with-rs",
         "--rss-limit-mb",
         "1024",
@@ -354,7 +418,19 @@ fn planted_strict_arithmetic_overflow_without_oob_is_caught_and_clean_passes() {
     );
     assert_eq!(replay["status"], "failed");
     assert_eq!(replay["with_rs"]["status"], "failed");
-    assert!(replay["failing_seed"].is_string(), "{replay}");
+    assert!(
+        replay["failing_seed"]
+            .as_str()
+            .is_some_and(|s| s.ends_with("01_overflow")),
+        "{replay}"
+    );
+    let saved_replay_artifacts = replay["artifacts"].as_array().unwrap();
+    assert!(
+        !saved_replay_artifacts.is_empty(),
+        "replay failure must save crash reproducer into --artifacts: {replay}"
+    );
+    let saved_bytes = fs::read(saved_replay_artifacts[0].as_str().unwrap()).unwrap();
+    assert_eq!(saved_bytes, [200_u8, 100_u8]);
 
     // Negative control: clean target without the overflow passes both fuzzing and replay.
     let (code, clean_fuzz, stderr) = repo.fuzz_json(&[
@@ -647,5 +723,36 @@ fn resource_bounds_and_invalid_inputs_fail_closed() {
     assert!(
         !zero_rss.status.success(),
         "expected zero RSS limit refusal"
+    );
+
+    // 6. Reachable declared `[rs.stand-ins]` fails closed instead of fuzzing a proof model.
+    let stand_in_repo = FuzzRepo(TempDir::new().unwrap());
+    stand_in_repo.write("snek.toml", "repository = \"example/stand-in-test\"\n");
+    stand_in_repo.write("rattle/fake_clock/snek.toml", "model-only = true\n");
+    stand_in_repo.write(
+        "rattle/fake_clock/src/lib.rt",
+        "pub fn now() -> u64 { 42 }\n",
+    );
+    stand_in_repo.write(
+        "rattle/caller/snek.toml",
+        "deps = [\"fake_clock\"]\n[rs]\nexports = [\"caller::fuzz_clock\"]\n[rs.stand-ins]\nfake_clock = \"stand_ins::clock\"\n",
+    );
+    stand_in_repo.write(
+        "rattle/caller/src/lib.rt",
+        "pub fn fuzz_clock(data: &[u8]) { let _ = data.len().wrapping_add(fake_clock::now() as usize); }\n",
+    );
+    let seed = stand_in_repo.write("seed.bin", b"hi");
+    let refused = stand_in_repo.fuzz_raw(
+        &["caller", "fuzz_clock", "--replay", seed.to_str().unwrap()],
+        None,
+    );
+    assert!(
+        !refused.status.success(),
+        "expected stand-in target to fail closed"
+    );
+    let err = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        err.contains("fake_clock") && err.contains("stands in"),
+        "expected stand-in refusal naming fake_clock, got:\n{err}"
     );
 }

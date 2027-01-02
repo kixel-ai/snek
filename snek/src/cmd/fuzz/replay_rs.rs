@@ -4,7 +4,7 @@
 //! checks enabled, and replays the exact same sorted seed manifest under the same per-seed
 //! timeout, max input size, and RSS memory limits. Tested only; proves nothing.
 
-use super::{BoundedRun, read_failing_seed_index, run_bounded};
+use super::{BoundedRun, ReplayStatus, read_replay_status, run_bounded};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use rattle_ir::syntax::Program;
 use std::fs;
@@ -18,7 +18,7 @@ mod rt;
 mod simd;
 
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process;
 use std::sync::Arc;
@@ -96,14 +96,20 @@ fn check_rss(limit_bytes: u64) {
     }
 }
 
-fn record_seed_index(status: &File, index: u64) {
+const STATUS_RUNNING: u64 = 1;
+const STATUS_DONE: u64 = 2;
+
+fn record_status(status: &File, state: u64, value: u64) {
+    let mut bytes = [0_u8; 16];
+    bytes[..8].copy_from_slice(&state.to_le_bytes());
+    bytes[8..].copy_from_slice(&value.to_le_bytes());
     #[cfg(unix)]
     {
-        let _ = status.write_all_at(&index.to_le_bytes(), 0);
+        let _ = status.write_all_at(&bytes, 0);
     }
     #[cfg(not(unix))]
     {
-        let _ = (status, index);
+        let _ = (status, bytes);
     }
 }
 
@@ -183,7 +189,7 @@ fn main() {
             }
         };
         let seed_path = Path::new(seed_str);
-        record_seed_index(&status_file, executed);
+        record_status(&status_file, STATUS_RUNNING, executed);
         let meta = match fs::symlink_metadata(seed_path) {
             Ok(m) => m,
             Err(err) => {
@@ -202,13 +208,25 @@ fn main() {
             );
             process::exit(1);
         }
-        let bytes = match fs::read(seed_path) {
-            Ok(b) => b,
+        let file = match File::open(seed_path) {
+            Ok(f) => f,
             Err(err) => {
-                eprintln!("ERROR: cannot read seed `{seed_str}`: {err}");
+                eprintln!("ERROR: cannot open seed `{seed_str}`: {err}");
                 process::exit(1);
             }
         };
+        let mut bytes = Vec::new();
+        if let Err(err) = file.take(max_len.saturating_add(1)).read_to_end(&mut bytes) {
+            eprintln!("ERROR: cannot read seed `{seed_str}`: {err}");
+            process::exit(1);
+        }
+        if (bytes.len() as u64) > max_len {
+            eprintln!(
+                "ERROR: seed `{seed_str}` exceeds max input length ({} > {max_len} bytes)",
+                bytes.len()
+            );
+            process::exit(1);
+        }
         let slice = Slice {
             start: bytes.as_ptr(),
             len: bytes.len(),
@@ -232,7 +250,7 @@ fn main() {
 
     done.store(true, Ordering::Relaxed);
     let _ = watchdog.join();
-    println!("REPLAY_OK {executed}");
+    record_status(&status_file, STATUS_DONE, executed);
 }
 "#;
 
@@ -310,7 +328,7 @@ pub(super) fn run_rs_replay(
     }
 
     let status_file = run_dir.join("rs_replay_status.bin");
-    fs::write(&status_file, [0_u8; 8])?;
+    let _ = fs::remove_file(&status_file);
 
     let args = vec![
         manifest_file.as_os_str().to_os_string(),
@@ -320,21 +338,23 @@ pub(super) fn run_rs_replay(
         status_file.as_os_str().to_os_string(),
     ];
     let ran: BoundedRun = run_bounded(&bin, &args, run_dir, wall_limit, cpu_limit_secs)?;
-    let reported = super::parse_replay_ok(&ran.stdout);
-    let passed = ran.success && reported == Some(seeds.len() as u64);
+    let status = read_replay_status(&status_file);
+    let expected = seeds.len() as u64;
+    let passed = ran.success && status == ReplayStatus::Done(expected);
     let failing_seed = if passed {
         None
     } else {
-        read_failing_seed_index(&status_file)
-            .and_then(|idx| usize::try_from(idx).ok())
-            .and_then(|idx| seeds.get(idx).cloned())
+        match status {
+            ReplayStatus::Running(idx) => {
+                usize::try_from(idx).ok().and_then(|i| seeds.get(i).cloned())
+            }
+            ReplayStatus::NotStarted | ReplayStatus::Done(_) => None,
+        }
     };
-    let seeds_executed = if passed {
-        seeds.len() as u64
-    } else {
-        read_failing_seed_index(&status_file)
-            .map(|idx| idx.saturating_add(1).min(seeds.len() as u64))
-            .unwrap_or(0)
+    let seeds_executed = match status {
+        ReplayStatus::Done(n) => n.min(expected),
+        ReplayStatus::Running(idx) => idx.saturating_add(1).min(expected),
+        ReplayStatus::NotStarted => 0,
     };
     Ok(RsReplayOutcome {
         passed,

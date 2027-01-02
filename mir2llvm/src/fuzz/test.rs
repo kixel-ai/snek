@@ -141,20 +141,26 @@ fn translate_validates_signature_and_emits_checked_fuzzed_ir() {
     assert!(!module.text.contains("add nuw "));
     assert!(!module.text.contains("add nsw "));
 
-    // Unproved program with Facts::ALL and is_checked = false MUST still fail closed.
-    let mut unchecked = NativeOptions::new(host);
-    unchecked.facts = Facts::ALL;
-    unchecked.is_checked = false;
-    let err = crate::translate(
-        &program,
-        &Request {
-            exports: &["sample::fuzz_overflow".to_string()],
-            ..Request::default()
-        },
-        unchecked,
-    )
-    .unwrap_err();
-    assert!(err.contains("LLVM is told a fact only"), "{err}");
+    // Standard `mir2llvm::translate` MUST still refuse Facts::ALL on an unproved program,
+    // both with `is_checked = false` and with `is_checked = true` (preserving ProvenProgram).
+    for is_checked in [false, true] {
+        let mut standard = NativeOptions::new(host);
+        standard.facts = Facts::ALL;
+        standard.is_checked = is_checked;
+        let err = crate::translate(
+            &program,
+            &Request {
+                exports: &["sample::fuzz_overflow".to_string()],
+                ..Request::default()
+            },
+            standard,
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("LLVM is told a fact only"),
+            "is_checked={is_checked}: {err}"
+        );
+    }
 
     // Wrong fuzz signature fails closed.
     let err = translate(&program, "sample::wrong_sig", &Request::default(), &opts).unwrap_err();

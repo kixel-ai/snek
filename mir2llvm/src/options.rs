@@ -4,7 +4,9 @@ use crate::processor::{Arm64Feature, Features, Processor, Wasm32Feature, X64Feat
 use crate::target::{Machine, NativeTarget, Target};
 
 /// What Rattle proved that LLVM can't see, by kind. All are off by default, and each rule says beside itself why it holds. Only a
-/// [`ProvenProgram`](crate::ProvenProgram) is translated with one.
+/// [`ProvenProgram`](crate::ProvenProgram) is translated with one on the standard translation APIs; [`crate::fuzz::translate`] is
+/// the dedicated tested-only path that checks facts dynamically (`is_checked = true`) on unproved MIR without telling LLVM any
+/// assumption.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Facts {
     /// `nuw` on a strict unsigned `add`, `sub` and `mul`, and `nsw` on a signed one.

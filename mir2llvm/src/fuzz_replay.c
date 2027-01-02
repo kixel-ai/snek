@@ -4,6 +4,8 @@
 
 #if defined(__linux__)
 #define _GNU_SOURCE
+#elif defined(__APPLE__)
+#define _DARWIN_C_SOURCE
 #else
 #define _POSIX_C_SOURCE 200809L
 #endif
@@ -102,7 +104,7 @@ static void *rss_watchdog(void *arg) {
 }
 
 static bool parse_u64(const char *text, uint64_t *out) {
-  if (text == NULL || *text == '\0') return false;
+  if (text == NULL || text[0] < '0' || text[0] > '9') return false;
   errno = 0;
   char *end = NULL;
   unsigned long long value = strtoull(text, &end, 10);
@@ -111,11 +113,15 @@ static bool parse_u64(const char *text, uint64_t *out) {
   return true;
 }
 
-static void record_seed_index(int status_fd, uint64_t index) {
+static const uint64_t STATUS_RUNNING = 1;
+static const uint64_t STATUS_DONE = 2;
+
+static void record_status(int status_fd, uint64_t state, uint64_t value) {
   if (status_fd < 0) return;
-  uint8_t bytes[8];
+  uint8_t bytes[16];
   for (size_t i = 0; i < 8; i++) {
-    bytes[i] = (uint8_t)((index >> (i * 8)) & 0xffU);
+    bytes[i] = (uint8_t)((state >> (i * 8)) & 0xffU);
+    bytes[8 + i] = (uint8_t)((value >> (i * 8)) & 0xffU);
   }
   ssize_t ignored = pwrite(status_fd, bytes, sizeof(bytes), 0);
   (void)ignored;
@@ -248,7 +254,7 @@ int main(int argc, char **argv) {
     pos = (size_t)(nul - manifest) + 1;
     if (*seed_path == '\0') continue;
 
-    record_seed_index(status_fd, executed);
+    record_status(status_fd, STATUS_RUNNING, executed);
     size_t seed_len = 0;
     uint8_t *seed_bytes = read_all_file(seed_path, max_len, &seed_len);
     if (seed_bytes == NULL) {
@@ -271,9 +277,7 @@ int main(int argc, char **argv) {
   atomic_store(&replay_done, true);
   if (has_watchdog) pthread_join(watchdog, NULL);
   if (manifest != &mir2llvm_fuzz_empty) free(manifest);
+  record_status(status_fd, STATUS_DONE, executed);
   close(status_fd);
-
-  printf("REPLAY_OK %llu\n", (unsigned long long)executed);
-  fflush(stdout);
   return 0;
 }

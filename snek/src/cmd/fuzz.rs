@@ -23,17 +23,18 @@ use mir2llvm::{NativeTarget, Request, Target};
 use rattle_ir::pkg;
 use rattle_ir::syntax::Program;
 use serde::Serialize;
+use sha2::{Digest as _, Sha256};
 use snek::manifest::{Manifest, module_name};
 use snek::plan::{Kind, Mode as PlanMode, Plan};
 use snek::session::Policy;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Build timeout for LLVM compilation and linking.
 const BUILD_LIMIT: Duration = Duration::from_secs(600);
@@ -206,7 +207,6 @@ struct Summary {
 pub(super) struct BoundedRun {
     pub(super) success: bool,
     pub(super) exit_code: i32,
-    pub(super) stdout: String,
     pub(super) stderr: String,
 }
 
@@ -364,22 +364,33 @@ fn walk_seeds(root: &Path, current: &Path, out: &mut Vec<(String, PathBuf)>) -> 
 }
 
 /// Loads the crate's MIR either from committed/cached `mir/rpkg.sha256` (`--from-mir`) or by
-/// compiling the current Rattle sources via `Host` and `Mode::EntryMir`.
+/// compiling the current Rattle sources via `Host` and `Mode::EntryMir`, returning the resolved
+/// manifest (including external `model-only` metadata) alongside the MIR.
 fn load_program(
     repo: &Repo,
-    manifest: &Manifest,
+    manifest: Manifest,
     folder: &str,
     entry: &str,
     cli: &Fuzz,
-) -> Result<(Program, Option<rattle_ir::interface::Interface>)> {
+) -> Result<(Program, Option<rattle_ir::interface::Interface>, Manifest)> {
     if cli.from_mir {
         if !cli.allow_stale_mir {
-            crate::ensure_named_fresh(repo, manifest, std::slice::from_ref(&cli.krate))?;
+            crate::ensure_named_fresh(repo, &manifest, std::slice::from_ref(&cli.krate))?;
         }
+        let resolved = if manifest.has(folder) {
+            let (resolved, _) = crate::external::resolve_cached(
+                manifest,
+                &crate::caches()?.join("snek"),
+                &[folder.to_owned()],
+            )?;
+            resolved
+        } else {
+            manifest
+        };
         let crate_dir = repo.folder(folder);
         let package = rattle_ir::proof::package(&crate_dir)
             .map_err(|it| anyhow!("cannot load committed MIR for `{folder}`: {it}"))?;
-        return Ok((package.program, Some(package.interface)));
+        return Ok((package.program, Some(package.interface), resolved));
     }
     // Fuzzing is strictly tested-only and compiles unproved MIR via `Mode::EntryMir`.
     // Keep it off the certificate runner and isolated from proof receipts.
@@ -428,30 +439,59 @@ fn load_program(
         .context("MIR entry step produced no output")?;
     let bytes = fs::read(host.store.file(digest)?)?;
     let program = pkg::program(&bytes).map_err(|it| anyhow!("invalid MIR for `{entry}`: {it}"))?;
-    Ok((program, None))
+    Ok((program, None, host.manifest))
 }
 
+/// Collects all declared `[rs.stand-ins]` crate names across `folder` and its dependency chain so
+/// reachable Rust stand-ins fail closed instead of silently fuzzing proof models.
+fn collect_stand_ins(manifest: &Manifest, folder: &str) -> Vec<String> {
+    let folders = manifest
+        .chain(folder)
+        .unwrap_or_else(|| vec![folder.to_owned()]);
+    let mut stand_ins = BTreeSet::new();
+    for dep in &folders {
+        if let Some(rs) = manifest.rs(dep) {
+            stand_ins.extend(rs.stand_ins.keys().cloned());
+        }
+    }
+    stand_ins.into_iter().collect()
+}
+
+/// Reads a child stream while bounding memory to the trailing `MAX_CAPTURE_BYTES` bytes so noisy
+/// targets cannot exhaust host RAM while final crash diagnostics and libFuzzer totals survive.
 fn read_capped(pipe: Option<impl Read>) -> String {
-    let mut buf = Vec::new();
+    let mut buf: VecDeque<u8> = VecDeque::new();
     if let Some(mut pipe) = pipe {
         let mut chunk = [0_u8; 8192];
         while let Ok(n) = pipe.read(&mut chunk) {
             if n == 0 {
                 break;
             }
-            if buf.len() < MAX_CAPTURE_BYTES {
-                let take = n.min(MAX_CAPTURE_BYTES.saturating_sub(buf.len()));
-                if let Some(slice) = chunk.get(..take) {
-                    buf.extend_from_slice(slice);
+            if let Some(slice) = chunk.get(..n) {
+                if slice.len() >= MAX_CAPTURE_BYTES {
+                    buf.clear();
+                    let start = slice.len().saturating_sub(MAX_CAPTURE_BYTES);
+                    if let Some(tail) = slice.get(start..) {
+                        buf.extend(tail);
+                    }
+                } else {
+                    let overflow = buf
+                        .len()
+                        .saturating_add(slice.len())
+                        .saturating_sub(MAX_CAPTURE_BYTES);
+                    if overflow > 0 {
+                        buf.drain(..overflow);
+                    }
+                    buf.extend(slice);
                 }
             }
         }
     }
-    String::from_utf8_lossy(&buf).into_owned()
+    String::from_utf8_lossy(buf.make_contiguous()).into_owned()
 }
 
-/// Runs a fuzzed or replay binary with a cleared minimal environment, dedicated working
-/// directory, `RLIMIT_CORE = 0`, `RLIMIT_CPU`, and a parent wall-clock watchdog.
+/// Runs a fuzzed or replay binary in its own process group with a cleared minimal environment,
+/// dedicated working directory, `RLIMIT_CORE = 0`, `RLIMIT_CPU`, and a parent wall-clock watchdog.
 pub(super) fn run_bounded(
     binary: &Path,
     args: &[OsString],
@@ -478,14 +518,11 @@ pub(super) fn run_bounded(
     {
         use std::os::unix::process::CommandExt;
         let cpu_limit = cpu_limit_secs.max(1);
+        cmd.process_group(0);
         // SAFETY: `setrlimit` is async-signal-safe and called immediately before `exec`.
         unsafe {
             cmd.pre_exec(move || {
-                let core = libc::rlimit {
-                    rlim_cur: 0,
-                    rlim_max: 0,
-                };
-                let _ = libc::setrlimit(libc::RLIMIT_CORE, &core);
+                let _ = crate::unix::leave_no_cores();
                 let cpu = libc::rlimit {
                     rlim_cur: cpu_limit as libc::rlim_t,
                     rlim_max: cpu_limit as libc::rlim_t,
@@ -499,23 +536,29 @@ pub(super) fn run_bounded(
     let mut child = cmd
         .spawn()
         .with_context(|| format!("failed to launch `{}`", binary.display()))?;
+    #[cfg(unix)]
+    let pgid = i32::try_from(child.id()).ok();
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
     let (tx, rx) = mpsc::channel();
     let err_thread = std::thread::spawn(move || read_capped(stderr_pipe));
     std::thread::spawn(move || {
-        let stdout = read_capped(stdout_pipe);
+        let _stdout = read_capped(stdout_pipe);
         let stderr = err_thread.join().unwrap_or_default();
-        let _ = tx.send((stdout, stderr));
+        let _ = tx.send(stderr);
     });
 
-    let (stdout, mut stderr, timed_out) = match rx.recv_timeout(wall_limit) {
-        Ok((out, err)) => (out, err, false),
+    let (mut stderr, timed_out) = match rx.recv_timeout(wall_limit) {
+        Ok(err) => (err, false),
         Err(_) => {
+            #[cfg(unix)]
+            if let Some(pid) = pgid {
+                let _ = crate::unix::kill_process_group(pid, crate::unix::Signal::KILL);
+            }
             let _ = child.kill();
             let _ = child.wait();
-            let (out, err) = rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
-            (out, err, true)
+            let err = rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
+            (err, true)
         }
     };
     if timed_out {
@@ -535,23 +578,65 @@ pub(super) fn run_bounded(
     Ok(BoundedRun {
         success: !timed_out && status.success(),
         exit_code,
-        stdout,
         stderr,
     })
 }
 
-pub(super) fn parse_replay_ok(stdout: &str) -> Option<u64> {
-    stdout.lines().rev().find_map(|line| {
-        line.trim()
-            .strip_prefix("REPLAY_OK ")
-            .and_then(|n| n.trim().parse::<u64>().ok())
-    })
+/// Out-of-band replay progress written by `fuzz_replay.c` and `replay_rs.rs` to a private status
+/// file so target stdout output can never interfere with completion reporting or seed attribution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReplayStatus {
+    NotStarted,
+    Running(u64),
+    Done(u64),
 }
 
-pub(super) fn read_failing_seed_index(status_file: &Path) -> Option<u64> {
-    let bytes = fs::read(status_file).ok()?;
-    let arr: [u8; 8] = bytes.get(..8)?.try_into().ok()?;
-    Some(u64::from_le_bytes(arr))
+pub(super) fn read_replay_status(status_file: &Path) -> ReplayStatus {
+    let Ok(bytes) = fs::read(status_file) else {
+        return ReplayStatus::NotStarted;
+    };
+    let (Some(head), Some(tail)) = (bytes.get(..8), bytes.get(8..16)) else {
+        return ReplayStatus::NotStarted;
+    };
+    let (Ok(state_arr), Ok(val_arr)) = (<[u8; 8]>::try_from(head), <[u8; 8]>::try_from(tail))
+    else {
+        return ReplayStatus::NotStarted;
+    };
+    let state = u64::from_le_bytes(state_arr);
+    let value = u64::from_le_bytes(val_arr);
+    match state {
+        1 => ReplayStatus::Running(value),
+        2 => ReplayStatus::Done(value),
+        _ => ReplayStatus::NotStarted,
+    }
+}
+
+fn short_sha256(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut hex = String::with_capacity(16);
+    for byte in digest.iter().take(8) {
+        use std::fmt::Write as _;
+        let _ = write!(hex, "{byte:02x}");
+    }
+    hex
+}
+
+fn publish_artifact_bytes(artifacts_dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf> {
+    fs::create_dir_all(artifacts_dir)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(artifacts_dir)?;
+    tmp.write_all(bytes)?;
+    tmp.as_file().sync_all()?;
+    let dest = artifacts_dir.join(name);
+    tmp.persist(&dest)
+        .map_err(|err| anyhow!("cannot publish artifact `{}`: {}", dest.display(), err.error))?;
+    Ok(dest)
+}
+
+fn publish_seed_artifact(artifacts_dir: &Path, prefix: &str, seed_path: &Path) -> Result<PathBuf> {
+    let bytes = fs::read(seed_path)
+        .with_context(|| format!("cannot read failing seed `{}`", seed_path.display()))?;
+    let name = format!("{prefix}-{}", short_sha256(&bytes));
+    publish_artifact_bytes(artifacts_dir, &name, &bytes)
 }
 
 fn parse_libfuzzer_runs(stderr: &str) -> u64 {
@@ -687,11 +772,14 @@ pub fn run(cli: Fuzz) -> Result<ExitCode> {
         None => None,
     };
 
-    let (program, interface) = load_program(&repo, &manifest, &folder, &entry, &cli)?;
+    let (program, interface, resolved_manifest) =
+        load_program(&repo, manifest, &folder, &entry, &cli)?;
     let options = fuzz::options(native_target, build_mode);
-    let model_only = manifest.model_only();
+    let model_only = resolved_manifest.model_only();
+    let stand_ins = collect_stand_ins(&resolved_manifest, &folder);
     let request = Request {
         interface: interface.as_ref(),
+        stand_ins: &stand_ins,
         model_only: &model_only,
         ..Request::default()
     };
@@ -699,10 +787,18 @@ pub fn run(cli: Fuzz) -> Result<ExitCode> {
         .map_err(|it| anyhow!("cannot lower fuzz target `{entry}`: {it}"))?;
 
     let base_dir = repo.root.join(".tmp/fuzz").join(&module).join(slug(&entry));
-    let work_dir = base_dir.join(format!("work-{}", mode.label()));
-    let run_dir = base_dir.join("run");
+    fs::create_dir_all(&base_dir)?;
+    // Keep build outputs, replay manifests, status files, and staged artifacts private to this
+    // invocation so concurrent runs against the same target never collide.
+    let session_dir = tempfile::Builder::new()
+        .prefix(&format!("session-{}-", mode.label()))
+        .tempdir_in(&base_dir)?;
+    let work_dir = session_dir.path().join("work");
+    let run_dir = session_dir.path().join("run");
+    let stage_artifacts_dir = session_dir.path().join("artifacts");
     fs::create_dir_all(&work_dir)?;
     fs::create_dir_all(&run_dir)?;
+    fs::create_dir_all(&stage_artifacts_dir)?;
     let binary = work_dir.join(format!("target-{}", mode.label()));
     fuzz::build(
         &llvm_module,
@@ -726,11 +822,10 @@ pub fn run(cli: Fuzz) -> Result<ExitCode> {
         (_, explicit) => explicit,
     };
 
-    let wall_secs = effective_max_total_time
-        .map(|t| t.saturating_add(30))
-        .unwrap_or_else(|| cli.timeout.saturating_mul(30).max(300));
-    let wall_limit = Duration::from_secs(wall_secs);
-    let cpu_limit_secs = wall_secs.saturating_add(60);
+    let artifacts_dir = match &cli.artifacts {
+        Some(dir) => resolve_abs(dir)?,
+        None => resolve_abs(&base_dir.join("artifacts"))?,
+    };
 
     let (summary, stderr) = match mode {
         RunMode::Replay => {
@@ -738,8 +833,24 @@ pub fn run(cli: Fuzz) -> Result<ExitCode> {
             let manifest_file = run_dir.join("replay_manifest.nul");
             let status_file = run_dir.join("replay_status.bin");
             write_manifest(&manifest_file, seeds)?;
-            fs::write(&status_file, [0_u8; 8])?;
+            let _ = fs::remove_file(&status_file);
             let max_len = cli.max_len.unwrap_or(DEFAULT_REPLAY_MAX_LEN);
+            #[cfg_attr(not(feature = "rs"), allow(unused_variables))]
+            let replay_start = Instant::now();
+            let total_budget = match cli.max_total_time {
+                Some(secs) => Duration::from_secs(secs),
+                None => Duration::from_secs(
+                    (seeds.len() as u64)
+                        .max(1)
+                        .saturating_mul(cli.timeout)
+                        .saturating_add(30),
+                ),
+            };
+            let native_cpu = if cli.max_total_time.is_some() {
+                total_budget.as_secs().max(1)
+            } else {
+                total_budget.as_secs().saturating_add(30)
+            };
             let args = vec![
                 manifest_file.as_os_str().to_os_string(),
                 cli.timeout.to_string().into(),
@@ -747,49 +858,85 @@ pub fn run(cli: Fuzz) -> Result<ExitCode> {
                 max_len.to_string().into(),
                 status_file.as_os_str().to_os_string(),
             ];
-            let ran = run_bounded(&binary, &args, &run_dir, wall_limit, cpu_limit_secs)?;
-            let reported = parse_replay_ok(&ran.stdout);
-            let native_passed = ran.success && reported == Some(seeds.len() as u64);
-            let native_failing = if native_passed {
+            let ran = run_bounded(&binary, &args, &run_dir, total_budget, native_cpu)?;
+            let replay_status = read_replay_status(&status_file);
+            let expected = seeds.len() as u64;
+            let native_passed = ran.success && replay_status == ReplayStatus::Done(expected);
+            let native_failing_path = if native_passed {
                 None
             } else {
-                read_failing_seed_index(&status_file)
-                    .and_then(|idx| usize::try_from(idx).ok())
-                    .and_then(|idx| seeds.get(idx))
-                    .map(|p| p.display().to_string())
+                match replay_status {
+                    ReplayStatus::Running(idx) => {
+                        usize::try_from(idx).ok().and_then(|i| seeds.get(i).cloned())
+                    }
+                    ReplayStatus::NotStarted | ReplayStatus::Done(_) => None,
+                }
             };
-            let native_executed = if native_passed {
-                seeds.len() as u64
-            } else {
-                read_failing_seed_index(&status_file)
-                    .map(|idx| idx.saturating_add(1).min(seeds.len() as u64))
-                    .unwrap_or(0)
+            let native_executed = match replay_status {
+                ReplayStatus::Done(n) => n.min(expected),
+                ReplayStatus::Running(idx) => idx.saturating_add(1).min(expected),
+                ReplayStatus::NotStarted => 0,
             };
+
+            let mut saved_artifacts = Vec::new();
+            if !native_passed
+                && let Some(seed_path) = &native_failing_path
+            {
+                let saved = publish_seed_artifact(&artifacts_dir, "replay-crash", seed_path)?;
+                saved_artifacts.push(saved.display().to_string());
+            }
 
             #[cfg_attr(not(feature = "rs"), allow(unused_mut))]
             let mut combined_stderr = ran.stderr;
             let with_rs: Option<WithRsReport> = if cli.with_rs {
                 #[cfg(feature = "rs")]
                 {
-                    let rs_out = replay_rs::run_rs_replay(
-                        &program,
-                        &entry,
-                        &work_dir,
-                        &run_dir,
-                        &manifest_file,
-                        seeds,
-                        cli.timeout,
-                        cli.rss_limit_mb,
-                        max_len,
-                        wall_limit,
-                        cpu_limit_secs,
-                    )?;
-                    if !rs_out.passed && !rs_out.stderr.trim().is_empty() {
-                        if !combined_stderr.is_empty() {
-                            combined_stderr.push('\n');
+                    let remaining = total_budget.saturating_sub(replay_start.elapsed());
+                    let rs_out = if remaining.is_zero() {
+                        replay_rs::RsReplayOutcome {
+                            passed: false,
+                            exit_code: 124,
+                            seeds_executed: 0,
+                            failing_seed: None,
+                            stderr:
+                                "ERROR: snek fuzz --max-total-time budget exhausted before --with-rs replay\n"
+                                    .into(),
                         }
-                        combined_stderr.push_str("--- mir2rs replay stderr ---\n");
-                        combined_stderr.push_str(&rs_out.stderr);
+                    } else {
+                        let rs_cpu = if cli.max_total_time.is_some() {
+                            remaining.as_secs().max(1)
+                        } else {
+                            remaining.as_secs().saturating_add(30)
+                        };
+                        replay_rs::run_rs_replay(
+                            &program,
+                            &entry,
+                            &work_dir,
+                            &run_dir,
+                            &manifest_file,
+                            seeds,
+                            cli.timeout,
+                            cli.rss_limit_mb,
+                            max_len,
+                            remaining,
+                            rs_cpu,
+                        )?
+                    };
+                    if !rs_out.passed {
+                        if !rs_out.stderr.trim().is_empty() {
+                            if !combined_stderr.is_empty() {
+                                combined_stderr.push('\n');
+                            }
+                            combined_stderr.push_str("--- mir2rs replay stderr ---\n");
+                            combined_stderr.push_str(&rs_out.stderr);
+                        }
+                        if let Some(seed_path) = &rs_out.failing_seed
+                            && native_failing_path.as_ref() != Some(seed_path)
+                        {
+                            let saved =
+                                publish_seed_artifact(&artifacts_dir, "replay-rs-crash", seed_path)?;
+                            saved_artifacts.push(saved.display().to_string());
+                        }
                     }
                     Some(WithRsReport {
                         enabled: true,
@@ -806,6 +953,8 @@ pub fn run(cli: Fuzz) -> Result<ExitCode> {
             } else {
                 None
             };
+            saved_artifacts.sort();
+            saved_artifacts.dedup();
 
             let rs_passed = with_rs.as_ref().is_none_or(|r| r.status == "passed");
             let overall_passed = native_passed && rs_passed;
@@ -841,8 +990,8 @@ pub fn run(cli: Fuzz) -> Result<ExitCode> {
                 exit_code: overall_exit,
                 seeds_executed: native_executed,
                 corpus_dir: cli.replay.as_ref().map(|p| p.display().to_string()),
-                artifacts: Vec::new(),
-                failing_seed: native_failing,
+                artifacts: saved_artifacts,
+                failing_seed: native_failing_path.map(|p| p.display().to_string()),
                 diagnostic: (!overall_passed)
                     .then(|| diagnostic_tail(&combined_stderr))
                     .flatten(),
@@ -851,17 +1000,16 @@ pub fn run(cli: Fuzz) -> Result<ExitCode> {
             (summary, combined_stderr)
         }
         RunMode::Fuzz | RunMode::Merge | RunMode::Minimize => {
-            let artifacts_dir = match &cli.artifacts {
-                Some(dir) => resolve_abs(dir)?,
-                None => resolve_abs(&base_dir.join("artifacts"))?,
-            };
-            fs::create_dir_all(&artifacts_dir)?;
-            let before_artifacts = list_artifact_files(&artifacts_dir);
+            let wall_secs = effective_max_total_time
+                .map(|t| t.saturating_add(30))
+                .unwrap_or_else(|| cli.timeout.saturating_mul(30).max(300));
+            let wall_limit = Duration::from_secs(wall_secs);
+            let cpu_limit_secs = wall_secs.saturating_add(60);
 
             let mut args: Vec<OsString> = vec![
                 format!("-rss_limit_mb={}", cli.rss_limit_mb).into(),
                 format!("-timeout={}", cli.timeout).into(),
-                format!("-artifact_prefix={}/", artifacts_dir.display()).into(),
+                format!("-artifact_prefix={}/", stage_artifacts_dir.display()).into(),
             ];
             if let Some(runs) = effective_runs {
                 args.push(format!("-runs={runs}").into());
@@ -877,7 +1025,7 @@ pub fn run(cli: Fuzz) -> Result<ExitCode> {
             }
 
             let mut corpus_display = None;
-            let mut exact_minimized: Option<PathBuf> = None;
+            let mut staged_minimized: Option<PathBuf> = None;
 
             match mode {
                 RunMode::Fuzz => {
@@ -915,33 +1063,38 @@ pub fn run(cli: Fuzz) -> Result<ExitCode> {
                             .as_deref()
                             .context("missing --minimize crash file")?,
                     )?;
-                    let min_out = artifacts_dir.join("minimized-crash");
-                    if min_out.exists() {
-                        let _ = fs::remove_file(&min_out);
-                    }
+                    let min_stage = stage_artifacts_dir.join("minimized-crash");
                     args.push("-minimize_crash=1".into());
-                    args.push(format!("-exact_artifact_path={}", min_out.display()).into());
+                    args.push(format!("-exact_artifact_path={}", min_stage.display()).into());
                     args.push(crash.into_os_string());
-                    exact_minimized = Some(min_out);
+                    staged_minimized = Some(min_stage);
                 }
                 RunMode::Replay => {}
             }
 
             let ran = run_bounded(&binary, &args, &run_dir, wall_limit, cpu_limit_secs)?;
-            let after_artifacts = list_artifact_files(&artifacts_dir);
-            let mut artifacts: Vec<String> = after_artifacts
-                .difference(&before_artifacts)
-                .map(|p| p.display().to_string())
-                .collect();
-            if let Some(min_path) = exact_minimized
-                && min_path.is_file()
-            {
-                let text = min_path.display().to_string();
-                if !artifacts.contains(&text) {
-                    artifacts.push(text);
+            let mut artifacts = Vec::new();
+            if mode == RunMode::Minimize {
+                if ran.success
+                    && let Some(min_stage) = &staged_minimized
+                    && min_stage.is_file()
+                {
+                    let bytes = fs::read(min_stage)?;
+                    let name = format!("minimized-{}", short_sha256(&bytes));
+                    let published = publish_artifact_bytes(&artifacts_dir, &name, &bytes)?;
+                    artifacts.push(published.display().to_string());
+                }
+            } else {
+                for staged in list_artifact_files(&stage_artifacts_dir) {
+                    if let Some(name) = staged.file_name().and_then(|n| n.to_str()) {
+                        let bytes = fs::read(&staged)?;
+                        let published = publish_artifact_bytes(&artifacts_dir, name, &bytes)?;
+                        artifacts.push(published.display().to_string());
+                    }
                 }
             }
             artifacts.sort();
+            artifacts.dedup();
 
             let passed = match mode {
                 RunMode::Minimize => ran.success && !artifacts.is_empty(),
