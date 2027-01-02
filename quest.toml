@@ -1288,7 +1288,7 @@ nix/with-llvm.sh cargo test -p mir2llvm --test web
 [tests.mir2llvm-tv]
 tier = "gate"
 cpus = 12
-memory = "11G"
+memory = "4G"
 paths = [
   "ffi/api.json",
   "ffi/library.toml",
@@ -1559,7 +1559,7 @@ nix develop .#tv --command "$CARGO_TARGET_DIR/debug/mir2llvm-tv" --fast
 [tests.mir2llvm-tv-heavy]
 tier = "gate"
 cpus = 10
-memory = "31G"
+memory = "7G"
 paths = [
   "ffi/api.json",
   "ffi/library.toml",
@@ -2117,7 +2117,7 @@ run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/manifest-corpus" cargo test -p snek_t
 [tests.crates]
 tier = "gate"
 cpus = 15
-memory = "41G"
+memory = "21G"
 paths = [
   ".config/nextest.toml",
   "ffi/**",
