@@ -615,20 +615,84 @@ impl Repo {
         self.listed_in([path])
     }
 
+    /// Whether this repository lives inside a Git checkout (as opposed to an
+    /// unpacked archive or Nix store source tree with no `.git` metadata).
+    fn is_git(&self) -> bool {
+        self.root.ancestors().any(|dir| dir.join(".git").exists())
+    }
+
     pub fn listed_in(
         &self,
         paths: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
     ) -> Result<BTreeSet<String>> {
-        let listed = output(
-            crate::toolchain::git()
-                .args(["--literal-pathspecs", "ls-files", "-coz"])
-                .args(["--exclude-standard", "--"])
-                .args(paths)
-                .current_dir(&self.root),
-        )?;
-        let files = listed.split_terminator('\0');
-        let files = files.filter(|it| fs::symlink_metadata(self.root.join(it)).is_ok());
-        Ok(files.map(str::to_owned).collect())
+        let paths: Vec<PathBuf> = paths
+            .into_iter()
+            .map(|it| PathBuf::from(it.as_ref()))
+            .collect();
+        if self.is_git() {
+            let listed = output(
+                crate::toolchain::git()
+                    .args(["--literal-pathspecs", "ls-files", "-coz"])
+                    .args(["--exclude-standard", "--"])
+                    .args(&paths)
+                    .current_dir(&self.root),
+            )?;
+            let files = listed.split_terminator('\0');
+            let files = files.filter(|it| fs::symlink_metadata(self.root.join(it)).is_ok());
+            return Ok(files.map(str::to_owned).collect());
+        }
+        // Outside a Git checkout (such as an unpacked Nix flake source), walk the
+        // requested paths directly so freshness checks still hash every source file.
+        let mut files = BTreeSet::new();
+        let mut visited = BTreeSet::new();
+        for path in paths {
+            self.walk_listed(&path, &mut visited, &mut files)?;
+        }
+        Ok(files)
+    }
+
+    fn walk_listed(
+        &self,
+        relative: &Path,
+        visited: &mut BTreeSet<PathBuf>,
+        files: &mut BTreeSet<String>,
+    ) -> Result<()> {
+        let full = self.root.join(relative);
+        match fs::symlink_metadata(&full) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => {
+                return Err(error).with_context(|| format!("can't read {}", full.display()));
+            }
+        }
+        let meta = fs::metadata(&full).with_context(|| format!("can't read {}", full.display()))?;
+        if meta.is_file() {
+            let shown = relative
+                .to_str()
+                .context("source path isn't UTF-8")?
+                .replace('\\', "/");
+            files.insert(shown);
+            return Ok(());
+        }
+        if !meta.is_dir() {
+            return Ok(());
+        }
+        let canonical = fs::canonicalize(&full)
+            .with_context(|| format!("can't canonicalize {}", full.display()))?;
+        if !visited.insert(canonical) {
+            return Ok(());
+        }
+        for entry in
+            fs::read_dir(&full).with_context(|| format!("can't read {}", full.display()))?
+        {
+            let entry = entry.with_context(|| format!("can't read {}", full.display()))?;
+            let name = entry.file_name();
+            if name == ".git" || name == ".tmp" || name == "target" {
+                continue;
+            }
+            self.walk_listed(&relative.join(name), visited, files)?;
+        }
+        Ok(())
     }
 
     /// The crates in these folders whose cases Git has in conflict. With `-merge` in `.gitattributes` the file then has those of
@@ -1230,6 +1294,9 @@ fn committed_ffi_source(repo: &Repo, folder: &Path) -> Result<Option<PathBuf>> {
                 Some("rt" | "antt")
             )
         {
+            if !repo.is_git() {
+                return Ok(Some(path));
+            }
             let relative = path
                 .strip_prefix(&repo.root)
                 .with_context(|| format!("{} is outside the repository", path.display()))?;

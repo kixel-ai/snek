@@ -260,7 +260,49 @@ Keep the template’s `check_wasm()` call and [std-only probe](../mir2rs-rt/src/
 
 **Rattle proved the MIR, for a 64-bit `core` and `alloc`.** `mir2rs`, `rustc` and the package are only **tested**, which the crate's docs and what is generated say too. Translation and materialization paths check the source ledger and refuse stale `.rt`, `specs/`, `lemmas/`, `proofs/`, dependency or active `[rattle]` pin inputs. `--allow-stale-mir` is available only for local debugging with `snek rs emit`, `snek c`, `snek js`, `snek ffi` or `snek test`. Materialization, package verification, FFI packing and `snek upload --check` always fail closed.
 
-`snek rs emit` and workspace `mir2rs::build()` scripts share `~/.cache/snek/rs`, keyed by the hash of the MIR, the crate's `snek.toml`, the translator, `--size` and each `--export`. So the same again needs no MIR, also after an edit of the rest of `snek`. `snek rs translator-digest` prints the hash of that translator, which is of the manifests and sources of `mir2rs`, `rattle-ir`, `rattle-lower` and, when present, `mir2rs-rt`. That may have a tenth of `--cache-gb`, enforced when `snek rs emit` or `snek cache prune` next tidies the cache (`mir2rs::build()` populates entries without running eviction). Cargo runs `build.rs` again once the `snek` that it found on `PATH` changes. With a `build.rs` from before it did that, or another `PATH`, run `cargo clean -p CRATE`.
+`snek rs emit` writes the generated Rust files (`api.rs`, `lib.rs`, `mir.rs`, `rt.rs`, `simd.rs`) and omits `mir.map` by default (also cleaning up any stale `mir.map` in `--out`). Pass `--map` to write `mir.map` beside `mir.rs`. `snek rs emit` and workspace `mir2rs::build()` scripts share `~/.cache/snek/rs` (keeping all six files, including `mir.map`, in each entry), keyed by the hash of the MIR, the crate's `snek.toml`, the translator, `--size` and each `--export`, so `snek rs inspect` continues to resolve lines from `~/.cache/snek/rs` and repeat runs need no MIR, also after an edit of the rest of `snek`. `snek rs translator-digest` prints the hash of that translator, which is of the manifests and sources of `mir2rs`, `rattle-ir`, `rattle-lower` and, when present, `mir2rs-rt`. That may have a tenth of `--cache-gb`, enforced when `snek rs emit` or `snek cache prune` next tidies the cache (`mir2rs::build()` populates entries without running eviction). Cargo runs `build.rs` again once the `snek` that it found on `PATH` changes. With a `build.rs` from before it did that, or another `PATH`, run `cargo clean -p CRATE`.
+
+### Offline Nix builds (`buildRustPackage`, `crane`, `crate2nix`)
+
+Downstream Nix flakes do not need to check `mir.rs` into Git. `flake.nix` exports `lib.fetchMir`, `lib.mkMirCache`, and `lib.emitRust` (all **tested only**; Rattle's proof covers only the 64-bit MIR):
+
+- **`lib.fetchMir`**: fixed-output derivation that reads `mir/rpkg.sha256` and root `snek.toml`'s `mir-url`, downloads `<hash>.rpkg.zst`, decompresses it with `zstd`, and outputs `rpkg.json` so Nix's `outputHash` matches `mir/rpkg.sha256` identically regardless of zstd compression settings.
+- **`lib.mkMirCache`**: offline derivation that verifies each fetched `rpkg.json` against its SHA-256, recompresses it into `$out/snek/mir/<hash>.rpkg.zst`, and installs a stdenv setup hook that seeds a writable `$TMPDIR/snek-cache` and sets `XDG_CACHE_HOME` inside offline Nix builds.
+- **`lib.emitRust`**: offline derivation that runs `snek rs emit` (accepting any `snek` package argument) inside a network-disabled sandbox, preserving fail-closed `mir/rpkg.sha256`, `mir/sources.sha256`, and translator-digest verification without `--allow-stale-mir`.
+
+With `buildRustPackage`, `crane`, or `crate2nix`, add `snek` and `mirCache` to `nativeBuildInputs` so the standard [`build.rs`](../snek/tests/consumer/build.rs) runs `snek rs emit` into `OUT_DIR` completely offline:
+
+```nix
+let
+  mirCache = snek.lib.mkMirCache {
+    inherit pkgs;
+    src = ./.;
+    crates = [ "rattle/my_crate" ];
+  };
+in
+pkgs.rustPlatform.buildRustPackage {
+  pname = "my-crate";
+  version = "0.1.0";
+  src = ./.;
+  cargoLock.lockFile = ./Cargo.lock;
+  nativeBuildInputs = [
+    snek.packages.${system}.snek
+    mirCache
+  ];
+}
+```
+
+To emit the generated Rust files as a standalone Nix derivation (for example, to inspect or wire into a custom build), use `snek.lib.emitRust`:
+
+```nix
+snek.lib.emitRust {
+  inherit pkgs;
+  snek = snek.packages.${system}.snek;
+  src = ./.;
+  crate = "my_crate";
+  # Optional: size = true; map = true; exports = [ ... ];
+}
+```
 
 A release takes three steps:
 

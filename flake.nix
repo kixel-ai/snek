@@ -27,7 +27,13 @@
       quest,
       swole,
     }:
-    quest.lib.mkFlake {
+    {
+      lib = import ./nix/mir.nix {
+        inherit self;
+        lib = nixpkgs.lib;
+      };
+    }
+    // quest.lib.mkFlake {
       inherit self nixpkgs;
       # Only rust-toolchain.toml's components.
       rust.extensions = [ ];

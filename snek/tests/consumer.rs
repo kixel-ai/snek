@@ -214,6 +214,10 @@ impl Consumer {
         );
         let out = self.folder.path().join("emitted");
         self.snek(&["rs", "emit", "--out", out.to_str().unwrap()], true);
+        assert!(
+            !out.join("mir.map").exists(),
+            "default snek rs emit must not write mir.map"
+        );
         let mut names = Vec::new();
         let said = self.run(Command::new("snek").args(["rs", "translator-digest"]), true);
         let (translator, path) = said.trim_end().split_once('\n').unwrap();
@@ -794,11 +798,22 @@ fn the_cache_has_what_the_same_inputs_made() {
     let read = || fs::read(out.join("mir.rs")).unwrap();
     emit(&[], true);
     let first = read();
+    assert!(
+        !out.join("mir.map").exists(),
+        "default snek rs emit must omit mir.map"
+    );
+    emit(&["--map"], true);
+    let map = fs::read_to_string(out.join("mir.map")).unwrap();
+    assert!(!map.is_empty(), "--map must write mir.map");
     fs::write(out.join("stale.rs"), "// Written by mir2rs.\nold").unwrap();
     emit(&[], true);
     assert!(
         !out.join("stale.rs").exists(),
         "emit must remove stale output files"
+    );
+    assert!(
+        !out.join("mir.map").exists(),
+        "default emit must remove stale mir.map"
     );
     emit(&["--size"], true);
     let small = read();
@@ -807,6 +822,12 @@ fn the_cache_has_what_the_same_inputs_made() {
     fs::remove_file(cache.join(&mir)).unwrap();
     emit(&[], true);
     assert_eq!(read(), first);
+    assert!(!out.join("mir.map").exists());
+    // Cache entries keep mir.map so --map works from cache without the MIR archive.
+    emit(&["--map"], true);
+    assert_eq!(fs::read_to_string(out.join("mir.map")).unwrap(), map);
+    emit(&[], true);
+    assert!(!out.join("mir.map").exists());
     // As when a build replaces the `snek` that runs.
     if cfg!(target_os = "linux") {
         let script = "cp \"$(readlink -f \"$1\")\" gone; exec 3<gone; rm gone; exec /proc/self/fd/3 rs emit \"$2\" --out \"$3\"";

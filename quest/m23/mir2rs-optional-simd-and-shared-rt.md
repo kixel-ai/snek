@@ -42,7 +42,7 @@ Implementation steps:
 ## Related
 
 - [Spike fail-closed cross-crate mir2rs dependency linking](/quest/m23/mir2rs-cross-crate-linking-spike.md) - builds on shared `mir2rs-rt` for cross-crate type identity
-- [Gate mir.map behind --map and add offline Nix mir2rs emit helper](/quest/m23/mir2rs-offline-nix-emit-and-map-flag.md) - complementary workspace generation cleanup
+- [Gate mir.map behind --map and add offline Nix mir2rs emit helper](https://github.com/kixel-ai/snek/pull/1043) - complementary workspace generation cleanup
 - [Port mir2rs to proven native Rattle (preserving crates.io publication)](/quest/m24/rattle-mir2rs.md) - native Rattle `mir2rs` inherits optional `simd.rs` and shared-runtime emission
 
 ## Hosts
