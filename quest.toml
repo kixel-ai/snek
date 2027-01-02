@@ -1862,8 +1862,12 @@ memory = "4G"
 paths = [
   "ffi/api.json",
   "ffi/library.toml",
+  "flake.lock",
+  "flake.nix",
   "mir2llvm/tests/replay.mjs",
   "mir2llvm/tests/shared.mjs",
+  "nix/shells/default.nix",
+  "nix/shells/kotlin.nix",
   "rattle-ir/fixtures/src/**",
   "rattle/**/api.json",
   "rattle/**/imports.axioms",
@@ -1881,7 +1885,11 @@ paths = [
   "stand-ins/**",
 ]
 after = ["mir"]
-run = 'CARGO_TARGET_DIR="$PWD/.tmp/targets/snek-ffi" cargo test -p snek-ts -p snek-ffi'
+run = '''
+export CARGO_TARGET_DIR="$PWD/.tmp/targets/snek-ffi"
+cargo test -p snek-ts -p snek-ffi
+nix develop .#kotlin --command cargo test -p snek-ffi --lib kotlin::test::kotlinc_takes_escaped_and_unreserved_names -- --ignored --exact
+'''
 
 # Every C function of four crates, called from C, C++ and Go, with AddressSanitizer. LLVM makes the libraries of proven MIR.
 [tests.snek-ffi-c]
