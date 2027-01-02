@@ -42,7 +42,9 @@ shell = [
 # `prove` and `docs-status` reserve 18G (Jan 2, 2027, azure-arm, QUEST_WORKERS=16: complete cold
 # prove peaked at 15.53 GiB non-reclaimable RSS + swap, excluding reclaimable file page cache as
 # Quest's Linux sampler does; +10% headroom = 17.08 GiB -> 18G; fleet gate profiles over the last
-# 20 runs peaked at 13.99 GiB on azure-x64, 12.99 on fedora, 10.66 on desktop, 9.39 on azure-arm).
+# 20 runs peaked at 13.99 GiB on azure-x64, 12.99 on fedora, 10.66 on desktop, 9.39 on azure-arm;
+# a complete cold prove on azure-x64 peaked at 13.27). Two at once on azure-arm peaked highest, at 15.57
+# and 16.28: +10% is 17.90 GiB, so 18G has nothing to spare.
 # `crates`, `mir2llvm-tv`, and `mir2llvm-tv-heavy` reserve 21G, 7G, and 11G on the same measure
 # (Jan 2, 2027, complete cold runs with empty test and compile caches): `crates` peaked at 18.90 GiB
 # on azure-arm and 15.27 on azure-x64, and the last 20 gates per host at 18.01 on azure-arm, 17.12 on
