@@ -67,7 +67,7 @@ glue = []
 files = [
   "flake.lock",
   "flake.nix",
-  "nix/mir.nix",
+  "nix/**",
   "rattle/kodecs_h264/**",
   "rust-toolchain.toml",
   "snek.toml",

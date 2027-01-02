@@ -11,6 +11,8 @@
 let
   isHex64 = s: builtins.isString s && builtins.match "[0-9a-f]{64}" s != null;
 
+  isAbsoluteOrPath = p: builtins.isPath p || (builtins.isString p && lib.hasPrefix "/" p);
+
   joinPath =
     base: rel:
     if rel == "" then
@@ -19,6 +21,20 @@ let
       base + "/${rel}"
     else
       "${base}/${rel}";
+
+  # Resolve an explicit `cratePath` to an absolute/Nix path, accepting either a
+  # Nix/store path or a `src`-relative string (failing closed without `src`).
+  resolveExplicitCratePath =
+    src: cratePath:
+    if isAbsoluteOrPath cratePath then
+      cratePath
+    else if builtins.isString cratePath then
+      if src == null then
+        throw "snek.lib: relative cratePath `${cratePath}` requires `src`"
+      else
+        joinPath src cratePath
+    else
+      throw "snek.lib: cratePath must be a path or relative string";
 
   # Read the lowercase 64-hex SHA-256 of `rpkg.json` from a crate directory or
   # a `mir/rpkg.sha256` file. Fails closed on missing, malformed, or duplicate entries.
@@ -176,7 +192,7 @@ let
         if sha256 != null then
           sha256
         else if cratePath != null then
-          readMirHash cratePath
+          readMirHash (resolveExplicitCratePath src cratePath)
         else
           readMirHash (joinPath src (resolveCratePath src crate))
       );
@@ -236,16 +252,22 @@ let
     );
 
   # Collect the fetched MIR derivations for one crate or `library.toml` folder.
+  # Accepts either a Nix/absolute path or a crate name / `src`-relative path.
   fetchCrateMirs =
     {
       pkgs,
-      src,
+      src ? null,
       crate,
       mirUrl ? null,
     }:
     let
-      rel = resolveCratePath src crate;
-      folder = joinPath src rel;
+      folder =
+        if isAbsoluteOrPath crate then
+          crate
+        else if src == null then
+          throw "snek.lib.mkMirCache: relative crate `${toString crate}` requires `src`"
+        else
+          joinPath src (resolveCratePath src crate);
       libraryFile = joinPath folder "library.toml";
     in
     if builtins.pathExists libraryFile then
@@ -255,8 +277,11 @@ let
         forEntry =
           entry:
           let
-            memberRel = resolveCratePath src entry.crate;
-            memberDir = joinPath src memberRel;
+            memberDir =
+              if src == null then
+                throw "snek.lib.mkMirCache: library `${toString folder}` requires `src` to resolve member `${entry.crate}`"
+              else
+                joinPath src (resolveCratePath src entry.crate);
             hashFile = joinPath memberDir "mir/rpkg.sha256";
           in
           lib.optional (builtins.pathExists hashFile) (fetchMir {
@@ -266,7 +291,7 @@ let
         fetched = lib.concatMap forEntry listed;
       in
       if fetched == [ ] then
-        throw "snek.lib.mkMirCache: library `${rel}` has no listed crate with mir/rpkg.sha256"
+        throw "snek.lib.mkMirCache: library `${toString folder}` has no listed crate with mir/rpkg.sha256"
       else
         fetched
     else
@@ -309,7 +334,10 @@ let
     }:
     let
       _valid =
-        if crates != [ ] && src == null then throw "snek.lib.mkMirCache: `crates` requires `src`" else null;
+        if crates != [ ] && src == null && !builtins.all isAbsoluteOrPath crates then
+          throw "snek.lib.mkMirCache: relative entries in `crates` require `src`"
+        else
+          null;
       fromCrates = builtins.seq _valid (
         lib.concatMap (
           crate:
@@ -373,7 +401,7 @@ let
   emitRust =
     {
       pkgs,
-      snek ? self.packages.${pkgs.stdenv.hostPlatform.system}.snek,
+      snek ? self.packages.${pkgs.stdenv.buildPlatform.system}.snek,
       src,
       crate,
       cratePath ? null,
@@ -402,7 +430,9 @@ let
         else
           mkMirCache {
             inherit pkgs src mirUrl;
-            crates = [ (if cratePath != null then cratePath else crate) ];
+            crates = [
+              (if cratePath != null then resolveExplicitCratePath src cratePath else crate)
+            ];
           }
       );
       drvName = if name != null then name else "snek-rs-${lib.strings.sanitizeDerivationName crate}";

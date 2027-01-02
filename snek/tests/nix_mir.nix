@@ -1,12 +1,12 @@
 # Offline Nix MIR helper test harness invoked by `snek/tests/nix_mir.sh`.
 {
-  ours,
+  flakeRoot,
   work,
   consumer,
   hash,
 }:
 let
-  flake = builtins.getFlake ("path:" + toString ours);
+  flake = builtins.getFlake ("path:" + toString flakeRoot);
   system = builtins.currentSystem;
   pkgs = import flake.inputs.nixpkgs { inherit system; };
   rustOverlay = import flake.inputs.quest.inputs.rust-overlay;
@@ -14,7 +14,8 @@ let
     inherit system;
     overlays = [ rustOverlay ];
   };
-  toolchainSpec = (builtins.fromTOML (builtins.readFile (ours + "/rust-toolchain.toml"))).toolchain;
+  toolchainSpec =
+    (builtins.fromTOML (builtins.readFile (flakeRoot + "/rust-toolchain.toml"))).toolchain;
   rustToolchain = pkgsRust.rust-bin.fromRustupToolchain (toolchainSpec // { profile = "minimal"; });
   snekBinPath = builtins.path {
     path = work + "/snek-bin";
@@ -66,6 +67,17 @@ let
     crate = "kodecs_h264";
     mirUrl = "file://${mirStore}";
   };
+  fetchedMirRelative = flake.lib.fetchMir {
+    inherit pkgs;
+    src = consumerSrc;
+    cratePath = "rattle/kodecs_h264";
+    mirUrl = "file://${mirStore}";
+  };
+  fetchedMirAbsolute = flake.lib.fetchMir {
+    inherit pkgs;
+    cratePath = consumer + "/rattle/kodecs_h264";
+    mirUrl = "file://${mirStore}";
+  };
   badFetchedMir = flake.lib.fetchMir {
     inherit pkgs;
     src = consumerSrc;
@@ -102,6 +114,24 @@ let
     crate = "kodecs_h264";
     mirUrl = "file://${mirStore}";
     name = "snek-rs-kodecs_h264-auto";
+  };
+  emittedRelativePath = flake.lib.emitRust {
+    inherit pkgs;
+    snek = snekPkg;
+    src = consumerSrc;
+    crate = "kodecs_h264";
+    cratePath = "rattle/kodecs_h264";
+    mirUrl = "file://${mirStore}";
+    name = "snek-rs-kodecs_h264-relpath";
+  };
+  emittedAbsolutePath = flake.lib.emitRust {
+    inherit pkgs;
+    snek = snekPkg;
+    src = consumerSrc;
+    crate = "kodecs_h264";
+    cratePath = consumer + "/rattle/kodecs_h264";
+    mirUrl = "file://${mirStore}";
+    name = "snek-rs-kodecs_h264-abspath";
   };
   emittedMap = flake.lib.emitRust {
     inherit pkgs mirCache;
@@ -174,11 +204,15 @@ in
   inherit
     flake
     fetchedMir
+    fetchedMirRelative
+    fetchedMirAbsolute
     badFetchedMir
     mirCache
     badMirCache
     emittedDefault
     emittedAuto
+    emittedRelativePath
+    emittedAbsolutePath
     emittedMap
     emittedSize
     emitTamperedRpkg
@@ -202,5 +236,10 @@ in
     src = consumerSrc;
     crate = "kodecs_h264";
     mir = fetchedMir;
+  };
+  badRelativeCratePath = flake.lib.fetchMir {
+    inherit pkgs;
+    cratePath = "rattle/kodecs_h264";
+    mirUrl = "file://${mirStore}";
   };
 }

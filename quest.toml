@@ -570,7 +570,7 @@ cache = false
 paths = [
   "flake.lock",
   "flake.nix",
-  "nix/mir.nix",
+  "nix/**",
   "rattle/**/snek.toml",
   "rattle/kodecs_h264/**",
   "snek/tests/consumer/**",

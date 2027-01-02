@@ -91,6 +91,12 @@ printf '%s  rpkg.json\n' "$(printf '%s' "$hash" | tr 'a-f' 'A-F')" >"$work/bad-e
 printf '%s  rpkg.json\n%s  rpkg.json\n' "$hash" "$hash" >"$work/bad-eval/duplicate.sha256"
 printf 'repository = "kixel-ai/snek"\n' >"$work/bad-eval/no-mir-url.toml"
 
+# Stage a minimal flake root (flake.nix, flake.lock, nix/, rust-toolchain.toml) so Nix
+# never hashes or copies untracked build trees (such as .tmp/targets) into /nix/store.
+mkdir -p "$work/flake"
+cp flake.nix flake.lock rust-toolchain.toml "$work/flake/"
+cp -R nix "$work/flake/nix"
+
 # Copy the already-built snek binary so Nix does not run a cold buildRustPackage.
 cp "$snek_bin" "$work/snek-bin"
 chmod +x "$work/snek-bin"
@@ -98,7 +104,7 @@ chmod +x "$work/snek-bin"
 nix_args=(
 	--impure
 	-f "$ours/snek/tests/nix_mir.nix"
-	--arg ours "$ours"
+	--arg flakeRoot "$work/flake"
 	--arg work "$work"
 	--arg consumer "$consumer"
 	--argstr hash "$hash"
@@ -112,30 +118,38 @@ done
 got_url=$(nix eval --raw "${nix_args[@]}" readUrl 2>"$work/log") || fail "eval readUrl"
 [ "$got_url" = "https://mir.moq.dev" ] || fail "readUrl returned $got_url"
 
-for bad_attr in badMissingRpkg badUppercase badDuplicate badNoUrl badEmptyCache badBothMirArgs; do
+for bad_attr in badMissingRpkg badUppercase badDuplicate badNoUrl badEmptyCache badBothMirArgs badRelativeCratePath; do
 	if nix eval "${nix_args[@]}" "$bad_attr" >"$work/log" 2>&1; then
 		fail "$bad_attr should have failed closed at eval time"
 	fi
 done
 
-# 2. Fixed-output MIR fetch (positive + corrupted negative control).
+# 2. Fixed-output MIR fetch (positive + both cratePath forms + corrupted negative control).
 fetched=$(nix build --no-link --print-out-paths "${nix_args[@]}" fetchedMir 2>"$work/log") || fail "fetchMir failed"
 printf '%s  %s\n' "$hash" "$fetched" | sha256sum -c --quiet - || fail "fetchedMir digest mismatch"
+
+fetched_rel=$(nix build --no-link --print-out-paths "${nix_args[@]}" fetchedMirRelative 2>"$work/log") || fail "fetchMir with relative cratePath failed"
+[ "$fetched_rel" = "$fetched" ] || fail "fetchMir relative cratePath produced different output"
+
+fetched_abs=$(nix build --no-link --print-out-paths "${nix_args[@]}" fetchedMirAbsolute 2>"$work/log") || fail "fetchMir with Nix path cratePath failed"
+[ "$fetched_abs" = "$fetched" ] || fail "fetchMir Nix path cratePath produced different output"
 
 if nix build --no-link "${nix_args[@]}" badFetchedMir >"$work/log" 2>&1; then
 	fail "badFetchedMir must fail Nix FOD outputHash verification"
 fi
 grep -qiE "hash mismatch|fixed-output" "$work/log" || fail "badFetchedMir failed for unexpected reason"
 
-# 3. Offline mkMirCache + emitRust (default omits mir.map, auto-fetch matches, --map writes it, --size differs).
+# 3. Offline mkMirCache + emitRust (default omits mir.map, auto-fetch & both cratePath forms match, --map writes it, --size differs).
 out_default=$(nix build --no-link --print-out-paths "${nix_args[@]}" emittedDefault 2>"$work/log") || fail "emitRust default failed"
 for name in api.rs lib.rs mir.rs rt.rs simd.rs; do
 	[ -f "$out_default/$name" ] || fail "emitRust default missing $name"
 done
 [ ! -e "$out_default/mir.map" ] || fail "emitRust default must omit mir.map"
 
-out_auto=$(nix build --no-link --print-out-paths "${nix_args[@]}" emittedAuto 2>"$work/log") || fail "emitRust auto-fetch failed"
-diff -ru "$out_default" "$out_auto" >"$work/log" 2>&1 || fail "emitRust auto-fetch differed from explicit mirCache"
+for attr in emittedAuto emittedRelativePath emittedAbsolutePath; do
+	out_variant=$(nix build --no-link --print-out-paths "${nix_args[@]}" "$attr" 2>"$work/log") || fail "$attr failed"
+	diff -ru "$out_default" "$out_variant" >"$work/log" 2>&1 || fail "$attr differed from explicit mirCache"
+done
 
 out_map=$(nix build --no-link --print-out-paths "${nix_args[@]}" emittedMap 2>"$work/log") || fail "emitRust --map failed"
 [ -s "$out_map/mir.map" ] || fail "emitRust map=true must write mir.map"
