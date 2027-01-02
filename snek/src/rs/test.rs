@@ -31,7 +31,7 @@ fn concurrent_writers_replace_the_whole_output() {
                     .map(|name| (name.into(), text.into()))
                     .to_vec();
                 start.wait();
-                super::write_output(out, &files).unwrap();
+                super::write_output(out, &files, false).unwrap();
             });
         }
     });
@@ -192,6 +192,7 @@ fn library_and_package_only_commands_refuse_their_misuse() {
             out: None,
             export: vec!["anything".into()],
             size: false,
+            map: false,
             allow_stale_mir: false,
             entries: Vec::new(),
         }),
@@ -229,4 +230,80 @@ fn a_package_says_that_its_stand_ins_are_trusted() {
     let word = rattle_lower::stand_ins::CONDITIONAL;
     assert!(root("stand-ins = { tls = \"ours::tls\" }").contains(word));
     assert!(!root("").contains("conditional"));
+}
+
+#[test]
+fn write_output_gates_mir_map_and_removes_stale_map() {
+    let folder = tempfile::tempdir().unwrap();
+    let out = folder.path().join("generated");
+    let files: super::cache::Files = [
+        ("api.rs", "// api\n"),
+        ("lib.rs", "// lib\n"),
+        ("mir.rs", "// mir\n"),
+        ("mir.map", "1 c::f\n0\n"),
+        ("rt.rs", "// rt\n"),
+        ("simd.rs", "// simd\n"),
+    ]
+    .map(|(name, text)| (name.to_owned(), text.to_owned()))
+    .to_vec();
+
+    // Default omits mir.map while writing all Rust files.
+    super::write_output(&out, &files, false).unwrap();
+    assert!(!out.join("mir.map").exists());
+    for name in ["api.rs", "lib.rs", "mir.rs", "rt.rs", "simd.rs"] {
+        assert!(out.join(name).is_file(), "missing {name}");
+    }
+
+    // --map includes mir.map beside mir.rs.
+    super::write_output(&out, &files, true).unwrap();
+    assert_eq!(
+        fs::read_to_string(out.join("mir.map")).unwrap(),
+        "1 c::f\n0\n"
+    );
+
+    // Re-running without --map removes any stale mir.map left behind.
+    super::write_output(&out, &files, false).unwrap();
+    assert!(!out.join("mir.map").exists());
+
+    // Negative control: unowned files in --out are still refused.
+    fs::write(out.join("foreign.txt"), "keep").unwrap();
+    let error = super::write_output(&out, &files, false)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("does not own"), "{error}");
+}
+
+#[test]
+fn cached_map_matches_only_exact_mir_rs() {
+    let repo = crate::repo::Repo::find().unwrap();
+    let folder = repo.root.join("rattle/spike");
+    let mir = crate::mir::committed(&folder).unwrap();
+    let manifest = fs::read_to_string(folder.join("snek.toml")).unwrap();
+    let trusted = super::trusted(&folder).unwrap();
+    let key = super::crate_key(mir, &manifest, &trusted, mir2rs::Goal::Speed, None);
+
+    let cache_dir = tempfile::tempdir().unwrap();
+    let files: super::cache::Files = [
+        ("api.rs", "// api\n"),
+        ("lib.rs", "// lib\n"),
+        ("mir.rs", "// exact mir\n"),
+        ("mir.map", "1 spike::sum\n0\n"),
+        ("rt.rs", "// rt\n"),
+        ("simd.rs", "// simd\n"),
+    ]
+    .map(|(name, text)| (name.to_owned(), text.to_owned()))
+    .to_vec();
+    super::cache::Cache::new(cache_dir.path())
+        .put(key, &files)
+        .unwrap();
+
+    assert_eq!(
+        super::cached_map_in(cache_dir.path(), &folder, "// exact mir\n").unwrap(),
+        Some("1 spike::sum\n0\n".to_owned())
+    );
+    // Negative control: a different mir.rs never reuses the cached mir.map.
+    assert_eq!(
+        super::cached_map_in(cache_dir.path(), &folder, "// other mir\n").unwrap(),
+        None
+    );
 }

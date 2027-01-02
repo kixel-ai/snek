@@ -156,20 +156,33 @@ impl Side {
         Ok(())
     }
 
-    /// The map beside this file, if its build wrote one.
+    /// The map beside this file, or from `~/.cache/snek/rs` when its cached `mir.rs` matches.
     fn map(&self, path: &str) -> Result<Option<(String, Map)>> {
-        let file = self.root.join(path).with_file_name(mir2rs::MAP);
-        if !file.exists() {
-            return Ok(None);
-        }
+        let rust = self.root.join(path);
+        let file = rust.with_file_name(mir2rs::MAP);
         let programs = self.host.manifest.programs();
         let folder = programs
             .filter(|it| is_build_of(path, it.0))
             .map(|it| it.1.to_owned())
             .next();
-        let folder = folder.with_context(|| format!("no program of ours is in {path}"))?;
-        let map = Map::parse(&fs::read_to_string(&file)?);
-        let map = map.map_err(|it| anyhow::anyhow!("{}: {it}", file.display()))?;
+        if file.exists() {
+            let folder = folder.with_context(|| format!("no program of ours is in {path}"))?;
+            let map = Map::parse(&fs::read_to_string(&file)?);
+            let map = map.map_err(|it| anyhow::anyhow!("{}: {it}", file.display()))?;
+            return Ok(Some((folder, map)));
+        }
+        let Some(folder) = folder else {
+            return Ok(None);
+        };
+        let Ok(mir_rs) = fs::read_to_string(&rust) else {
+            return Ok(None);
+        };
+        let crate_folder = self.host.repo.folder(&folder);
+        let Some(text) = super::cached_map(&crate_folder, &mir_rs)? else {
+            return Ok(None);
+        };
+        let map = Map::parse(&text)
+            .map_err(|it| anyhow::anyhow!("cached {} for {folder}: {it}", mir2rs::MAP))?;
         Ok(Some((folder, map)))
     }
 }
@@ -262,7 +275,7 @@ fn placed(lines: Written, root: &Path, rattle: &Path) -> Places {
     lines.0.into_iter().map(of).collect()
 }
 
-const RUST: &str = "/out/mir.rs:";
+const RUST_SUFFIXES: [&str; 2] = ["/out/mir.rs:", "/out/generated/mir.rs:"];
 
 /// What swole wrote, with the origin of each line of generated Rust beside it.
 fn beside(text: &str, head: &Lines, base: Option<&Lines>) -> String {
@@ -315,8 +328,11 @@ fn beside(text: &str, head: &Lines, base: Option<&Lines>) -> String {
 
 /// The first line of generated Rust that the text names: what is before it, its file, its number, and what is after it.
 fn next_line(text: &str) -> Option<(&str, &str, usize, &str)> {
-    let at = text.find(RUST)?;
-    let end = at.checked_add(RUST.len())?;
+    let (at, suffix) = RUST_SUFFIXES
+        .into_iter()
+        .filter_map(|suffix| text.find(suffix).map(|at| (at, suffix)))
+        .min_by_key(|(at, _)| *at)?;
+    let end = at.checked_add(suffix.len())?;
     let start = text.get(..at)?.rfind([' ', '(', '|', '`']);
     let start = start.map_or(Some(0), |it| it.checked_add(1))?;
     let (path, after) = (text.get(start..end)?.strip_suffix(':')?, text.get(end..)?);

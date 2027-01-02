@@ -225,7 +225,7 @@ Rattle's proof covers the 64-bit MIR. The translation, the 32-bit layouts and bi
 
 ### Size
 
-Private `mir.rs` keeps one statement per line for `snek rs inspect`. It omits indentation and the list of every generic instance that shares a body. `mir.map` records the MIR paths. Unit locals carry no data, so calls that produce them run as statements. Size and alignment queries use constants selected for the [target layout](#target-layouts).
+Private `mir.rs` keeps one statement per line for `snek rs inspect`. It omits indentation and the list of every generic instance that shares a body. `mir.map` records the MIR paths (kept in `~/.cache/snek/rs` and written to `--out` by `snek rs emit` only with `--map`). Unit locals carry no data, so calls that produce them run as statements. Size and alignment queries use constants selected for the [target layout](#target-layouts).
 
 What each crate adds to a `wasm32-wasip1` program at `opt-level = "z"`, in bytes, measured by `just size` with rustc 1.100.1.
 

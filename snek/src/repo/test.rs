@@ -1509,3 +1509,30 @@ skipped = ["other/a-b/skipped"]"#,
         assert_eq!(repo.path(&format!("{path}/new")), format!("{path}/new"));
     }
 }
+
+#[test]
+fn listed_in_walks_non_git_tree_and_fails_closed_on_dangling_symlink() {
+    let dir = TempDir::new().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    fs::write(root.join("snek.toml"), "repository = \"o/r\"\n").unwrap();
+    fs::create_dir_all(root.join("rattle/a/src")).unwrap();
+    fs::create_dir_all(root.join("rattle/a/target")).unwrap();
+    fs::create_dir_all(root.join("rattle/a/.tmp")).unwrap();
+    fs::write(root.join("rattle/a/src/lib.rt"), "fn f() {}\n").unwrap();
+    fs::write(root.join("rattle/a/target/ignored.rt"), "").unwrap();
+    fs::write(root.join("rattle/a/.tmp/ignored.rt"), "").unwrap();
+
+    let repo = Repo::at(root.clone()).unwrap();
+    let listed = repo.listed("rattle/a").unwrap();
+    assert_eq!(listed, ["rattle/a/src/lib.rt".to_owned()].into());
+
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(
+            root.join("rattle/a/src/missing.rt"),
+            root.join("rattle/a/src/dangling.rt"),
+        )
+        .unwrap();
+        assert!(repo.listed("rattle/a").is_err());
+    }
+}

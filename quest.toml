@@ -562,6 +562,24 @@ run = """
 snek/tests/standalone.sh "$PWD/.tmp/targets/setup/debug/snek"
 """
 
+[tests.nix-mir]
+tier = "gate"
+after = ["mir", "snek"]
+cache = false
+paths = [
+  "flake.lock",
+  "flake.nix",
+  "nix/mir.nix",
+  "rattle/**/snek.toml",
+  "rattle/kodecs_h264/**",
+  "snek/tests/consumer/**",
+  "snek/tests/nix_mir.nix",
+  "snek/tests/nix_mir.sh",
+]
+run = """
+snek/tests/nix_mir.sh "$PWD/.tmp/targets/setup/debug/snek"
+"""
+
 [tests.clippy]
 tier = "gate"
 cpus = 10

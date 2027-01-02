@@ -63,6 +63,19 @@ files = ["docs/*.md", "mir2llvm-tv/coverage.toml", "rattle/**"]
 files = ["snek/tests/**"]
 glue = []
 
+[nix-mir]
+files = [
+  "flake.lock",
+  "flake.nix",
+  "nix/mir.nix",
+  "rattle/kodecs_h264/**",
+  "rust-toolchain.toml",
+  "snek.toml",
+  "snek/tests/consumer/**",
+  "snek/tests/nix_mir.nix",
+  "snek/tests/nix_mir.sh",
+]
+
 [mir2llvm-fuzz-rt]
 # `stage.sh` hashes some of these to see whether an ARM64 bundle has the same tools.
 files = [

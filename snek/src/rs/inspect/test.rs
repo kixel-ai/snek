@@ -188,3 +188,16 @@ fn a_file_is_ours_or_of_rattles_library() {
     let theirs = expected("/theirs/library/core/src/num.rt", "library/core/src/num.rt");
     assert_eq!(places["core::g"], theirs);
 }
+
+#[test]
+fn next_line_handles_consumer_generated_out_dir() {
+    let generated = "target/release/build/slab-c76c2006/out/generated/mir.rs";
+    let line = format!("  123  cmp %rax,%rbx  ({generated}:11)");
+    let (before, path, number, after) = next_line(&line).expect("parsed");
+    assert_eq!(before, "  123  cmp %rax,%rbx  (");
+    assert_eq!(path, generated);
+    assert_eq!(number, 11);
+    assert_eq!(after, ")");
+    assert!(is_build_of(generated, "slab"));
+    assert_eq!(short(generated), "slab-c76c2006/mir.rs");
+}

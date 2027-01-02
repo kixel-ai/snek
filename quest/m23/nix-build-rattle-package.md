@@ -16,7 +16,7 @@ Verified baseline on `main`:
 Implementation steps:
 
 1. **Define the hermetic `lib.buildRattlePackage` derivation and cache-key contract:**
-   - Export `lib.buildRattlePackage` (plus the shared fixed-output MIR-fetching primitive `lib.fetchMir` coordinated with [`mir2rs-offline-nix-emit-and-map-flag.md`](/quest/m23/mir2rs-offline-nix-emit-and-map-flag.md), which downloads `<hash>.rpkg.zst`, decompresses it with `zstd`, and outputs the decompressed `rpkg.json` so Nix's `outputHash` matches `mir/rpkg.sha256` per [`docs/proving.md`](/docs/proving.md) line 245 and [`snek/src/baseline.rs:51-59`](/snek/src/baseline.rs#L51-L59)) from [`flake.nix`](/flake.nix).
+   - Export `lib.buildRattlePackage` (reusing the shared fixed-output MIR-fetching primitive `lib.fetchMir` in [`nix/mir.nix`](/nix/mir.nix), which downloads `<hash>.rpkg.zst`, decompresses it with `zstd`, and outputs the decompressed `rpkg.json` so Nix's `outputHash` matches `mir/rpkg.sha256` per [`docs/proving.md`](/docs/proving.md) line 245 and [`snek/src/baseline.rs:51-59`](/snek/src/baseline.rs#L51-L59)) from [`flake.nix`](/flake.nix).
    - Model every build input explicitly in the derivation inputs so Nix cache keys are exact and fail-closed:
      - **Backend & verification mode:** verified `x86-model` default on `x86_64-linux` vs explicit `hosted = true` (`mir2llvm`) vs `--from-mir` (never silently downgrading verified builds to `--unproved`).
      - **Target, ABI, & compiler flags:** explicit target triple/CPU profile (`--o3`, `--debug`, feature flags) and pinned `snek` + Rattle/stdlib/MIR fixed-output inputs.
@@ -46,7 +46,7 @@ Implementation steps:
 
 - [Add native Rattle workspace workflow (snek build, snek run, snek test --native)](/quest/m24/native-rattle-workspace-workflow.md) - settles the `snek build` / `--from-mir` CLI wrapped by `buildRattlePackage` (logical prerequisite in `m24`)
 
-- [Gate mir.map behind --map and add offline Nix mir2rs emit helper](/quest/m23/mir2rs-offline-nix-emit-and-map-flag.md) - shares the fixed-output MIR-fetching primitive
+- [Gate mir.map behind --map and add offline Nix mir2rs emit helper](https://github.com/kixel-ai/snek/pull/1043) - provides the shared fixed-output MIR-fetching primitive (`lib.fetchMir`)
 - [Expose lightweight LLVM-free packages.snek-rs in flake.nix](/quest/m23/nix-lightweight-snek-rs-package.md) - sibling Nix packaging improvement
 - [Verify stage-1 == stage-2 self-hosting bootstrap and retire Rust snek](/quest/m24/self-host-bootstrap-and-retire-rust-snek.md) - can dogfood `lib.buildRattlePackage` to replace `buildRustPackage` in `snek/package.nix`
 

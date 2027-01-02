@@ -86,6 +86,9 @@ pub struct Emit {
     /// Write what its build for size makes instead
     #[arg(long, requires = "program")]
     size: bool,
+    /// Also write mir.map beside mir.rs, for `snek rs inspect`
+    #[arg(long, requires = "program")]
+    map: bool,
     /// Allow translating stale MIR for local debugging. Materialization and
     /// package verification never accept this bypass.
     #[arg(long)]
@@ -132,7 +135,7 @@ pub fn run(task: Task, limits: Limits) -> Result<()> {
                         (out, library_rust(&folder, goal, Some(limits))?)
                     }
                 };
-                write_output(&out, &files)?;
+                write_output(&out, &files, it.map)?;
                 println!("wrote {}", shown(&out, &repo.root));
                 Ok(())
             }
@@ -216,7 +219,7 @@ pub fn run(task: Task, limits: Limits) -> Result<()> {
 
 /// Replace the whole output directory together, and leave no files from an
 /// earlier translation in it.
-fn write_output(out: &Path, files: &cache::Files) -> Result<()> {
+fn write_output(out: &Path, files: &cache::Files, include_map: bool) -> Result<()> {
     let parent = out.parent().context("an output folder has no parent")?;
     fs::create_dir_all(parent)?;
     let _lock = crate::store::output_lock(out)?;
@@ -244,6 +247,9 @@ fn write_output(out: &Path, files: &cache::Files) -> Result<()> {
     }
     let new = tempfile::tempdir_in(parent)?;
     for (name, text) in files {
+        if !include_map && name == mir2rs::MAP {
+            continue;
+        }
         let path = new.path().join(name);
         fs::write(&path, text).with_context(|| format!("can't write {}", path.display()))?;
     }
@@ -304,6 +310,39 @@ pub fn program(json: &[u8], entry: &str) -> Result<Vec<(&'static str, String)>> 
 pub fn cached_files(folder: &Path, program: &str, is_for_size: bool) -> Result<cache::Files> {
     let goal = if is_for_size { Goal::Size } else { Goal::Speed };
     Ok(rust(folder, program, goal, None, None)?.files)
+}
+
+/// Reads a cached `mir.map` for `folder` from `~/.cache/snek/rs` if its cached
+/// `mir.rs` matches `mir_rs` byte-for-byte. Performs no translation and never
+/// requires the crate's MIR archive to be present.
+pub(crate) fn cached_map(folder: &Path, mir_rs: &str) -> Result<Option<String>> {
+    cached_map_in(&crate::cache()?, folder, mir_rs)
+}
+
+fn cached_map_in(cache_root: &Path, folder: &Path, mir_rs: &str) -> Result<Option<String>> {
+    let Ok(mir) = mir::committed(folder) else {
+        return Ok(None);
+    };
+    let Ok(manifest) = fs::read_to_string(folder.join("snek.toml")) else {
+        return Ok(None);
+    };
+    let Ok(trusted) = trusted(folder) else {
+        return Ok(None);
+    };
+    let cache = cache::Cache::new(cache_root);
+    for goal in [Goal::Speed, Goal::Size] {
+        let key = crate_key(mir, &manifest, &trusted, goal, None);
+        let Some(files) = cache.get(key) else {
+            continue;
+        };
+        let same_mir = files
+            .iter()
+            .any(|(name, text)| name == "mir.rs" && text == mir_rs);
+        if same_mir && let Some((_, map)) = files.iter().find(|(name, _)| name == mir2rs::MAP) {
+            return Ok(Some(map.clone()));
+        }
+    }
+    Ok(None)
 }
 
 pub fn tidy(limits: Limits) -> Result<()> {
@@ -507,6 +546,28 @@ struct Made {
     manifest: String,
 }
 
+fn crate_key(
+    mir: Digest,
+    manifest: &str,
+    trusted: &str,
+    goal: Goal,
+    exports: Option<&[String]>,
+) -> Digest {
+    let word: &[u8] = match goal {
+        Goal::Speed => b"speed",
+        Goal::Size => b"size",
+    };
+    let parts = [
+        mir.as_bytes(),
+        TRANSLATOR.as_bytes(),
+        manifest.as_bytes(),
+        trusted.as_bytes(),
+        word,
+    ];
+    let words = exports.unwrap_or_default().iter().map(|it| it.as_bytes());
+    Digest::of_parts(parts.into_iter().chain(words))
+}
+
 /// What `mir2rs` writes for the crate in this folder, from the cache if it is there.
 fn rust(
     folder: &Path,
@@ -521,19 +582,7 @@ fn rust(
         || fs::read_to_string(&path).with_context(|| format!("can't read {}", path.display()));
     let manifest = read()?;
     let trusted = trusted(folder)?;
-    let word: &[u8] = match goal {
-        Goal::Speed => b"speed",
-        Goal::Size => b"size",
-    };
-    let parts = [
-        mir.as_bytes(),
-        TRANSLATOR.as_bytes(),
-        manifest.as_bytes(),
-        trusted.as_bytes(),
-        word,
-    ];
-    let words = exports.unwrap_or_default().iter().map(|it| it.as_bytes());
-    let key = Digest::of_parts(parts.into_iter().chain(words));
+    let key = crate_key(mir, &manifest, &trusted, goal, exports);
     let own = crate::cache()?;
     let cache = cache::Cache::new(&own);
     if let Some(files) = cache.get(key) {
