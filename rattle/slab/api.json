@@ -18,7 +18,8 @@
 },"callers":{
 "python":{"as_c":{"lacks":[],"has":{}}},
 "kotlin":{"as_c":{"lacks":[
-  "slab::Bytes::hash()"],"has":{}}},
+  "slab::Bytes::hash()"],"has":{
+  "slab::Frame":{"emitted_name":"SnekFrame","hidden":true}}}},
 "node":{"declares":{
   "Api.slab.Cache.advance":"(arg0: slab_cache_Cache, arg1: bigint): null // arg0: &mut, arg1: u64",
   "Api.slab.Cache.allocated":"(arg0: slab_cache_Cache): U64 // arg0: &, result: u64",
