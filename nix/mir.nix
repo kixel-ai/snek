@@ -84,17 +84,19 @@ let
     && ((builtins.fromTOML (builtins.readFile manifestFile)).rs.package or null) == crate;
 
   # Resolve a crate name or relative folder (including `library.toml` folders)
-  # under repository `src`.
+  # under repository `src`. Matches crate directories by `snek.toml` so
+  # `library.toml` members without their own `mir/rpkg.sha256` still resolve.
   resolveCratePath =
     src: crate:
     let
+      isCrateDir = dir: builtins.pathExists (joinPath dir "snek.toml");
       directLibrary = joinPath src "${crate}/library.toml";
-      directMir = joinPath src "${crate}/mir/rpkg.sha256";
-      rattleMir = joinPath src "rattle/${crate}/mir/rpkg.sha256";
+      directCrate = joinPath src "${crate}/snek.toml";
+      rattleCrate = joinPath src "rattle/${crate}/snek.toml";
     in
-    if builtins.pathExists directLibrary || builtins.pathExists directMir then
+    if builtins.pathExists directLibrary || builtins.pathExists directCrate then
       crate
-    else if builtins.pathExists rattleMir then
+    else if builtins.pathExists rattleCrate then
       "rattle/${crate}"
     else
       let
@@ -107,13 +109,13 @@ let
         fromPattern =
           pattern:
           if pattern == "." then
-            lib.optional (builtins.pathExists (joinPath src "mir/rpkg.sha256") && matchesRsPackage src crate) ""
+            lib.optional (isCrateDir src && matchesRsPackage src crate) ""
           else if lib.hasSuffix "/*" pattern then
             let
               parent = lib.removeSuffix "/*" pattern;
               parentPath = joinPath src parent;
             in
-            if builtins.pathExists (joinPath src "${parent}/${crate}/mir/rpkg.sha256") then
+            if builtins.pathExists (joinPath src "${parent}/${crate}/snek.toml") then
               [ "${parent}/${crate}" ]
             else if builtins.pathExists parentPath && builtins.readFileType parentPath == "directory" then
               let
@@ -124,7 +126,7 @@ let
                   let
                     dir = joinPath parentPath name;
                   in
-                  builtins.pathExists (joinPath dir "mir/rpkg.sha256") && matchesRsPackage dir crate
+                  isCrateDir dir && matchesRsPackage dir crate
                 ) subdirs;
               in
               map (name: "${parent}/${name}") (builtins.attrNames matched)
@@ -135,8 +137,7 @@ let
               dir = joinPath src pattern;
             in
             lib.optional (
-              builtins.pathExists (joinPath dir "mir/rpkg.sha256")
-              && (baseNameOf pattern == crate || matchesRsPackage dir crate)
+              isCrateDir dir && (baseNameOf pattern == crate || matchesRsPackage dir crate)
             ) pattern;
         matches = lib.unique (lib.concatMap fromPattern patterns);
       in
@@ -328,8 +329,10 @@ let
         acc: spec: if acc ? ${spec.sha256} then acc else acc // { ${spec.sha256} = spec; }
       ) { } allSpecs;
       uniqueSpecs = builtins.attrValues byHash;
-      packCommands = lib.concatMapStringsSep "\n" (spec: ''
+      verifyCommands = lib.concatMapStringsSep "\n" (spec: ''
         printf '%s  %s\n' ${lib.escapeShellArg spec.sha256} ${lib.escapeShellArg "${spec.path}"} | sha256sum -c --quiet -
+      '') allSpecs;
+      packCommands = lib.concatMapStringsSep "\n" (spec: ''
         zstd -q -3 -T1 --stdout ${lib.escapeShellArg "${spec.path}"} > "$out/snek/mir/${spec.sha256}.rpkg.zst"
       '') uniqueSpecs;
     in
@@ -345,6 +348,7 @@ let
         }
         ''
           mkdir -p "$out/snek/mir" "$out/nix-support"
+          ${verifyCommands}
           ${packCommands}
           cat > "$out/nix-support/setup-hook" <<EOF
           _snekSetupMirCache() {
