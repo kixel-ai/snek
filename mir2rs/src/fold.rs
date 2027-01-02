@@ -69,6 +69,11 @@ pub struct Written {
     pub calls: Vec<Item>,
 }
 
+/// Target maximum inline submodules inside `mir.rs`, matching rustc's default 16 CGUs.
+const MAX_SUBMODULES: usize = 16;
+/// Minimum source lines per submodule before partitioning `mir.rs`. Small crates stay flat.
+const MIN_LINES_PER_SUBMODULE: usize = 4_000;
+
 /// Calls are edges between the emitted items. Taking an address never adds an edge.
 pub fn write(
     check: String,
@@ -89,16 +94,55 @@ pub fn write(
     // Fusion can replace a call with a vector operation. Only keep bodies that the Rust code still uses.
     let found: HashMap<_, _> = items.iter().map(|(id, it)| (*id, it)).collect();
     let live = reachable(&found, &roots, true)?;
+    let mut data_items = Vec::new();
+    let mut code_items = Vec::new();
     for (id, it) in &items {
         if !live.contains(id) {
             continue;
         }
-        if let Some((_, first, own)) = &it.alias {
-            output.push(&format!("{NARROW}pub use self::{first} as {own};\n{WIDE}"));
+        match id {
+            Item::Static(_) | Item::ThreadLocal(_) => data_items.push((id, it)),
+            Item::Function(_) | Item::Dispatch(_) => code_items.push((id, it)),
         }
-        match &it.picked {
-            Some((text, lines)) => output.add(it, &it.attributes, text, lines),
-            None => output.add(it, &it.attributes, &it.text, &it.lines),
+    }
+    for (_, it) in data_items {
+        output.add(it, &it.attributes, &it.text, &it.lines);
+    }
+    let total_lines: usize = code_items
+        .iter()
+        .map(|(_, it)| it.text.lines().count().max(1))
+        .sum();
+    let submodule_count = (total_lines / MIN_LINES_PER_SUBMODULE).min(MAX_SUBMODULES);
+    if submodule_count <= 1 {
+        for (_, it) in &code_items {
+            if let Some((_, first, own)) = &it.alias {
+                output.push(&format!("{NARROW}pub use self::{first} as {own};\n{WIDE}"));
+            }
+            match &it.picked {
+                Some((text, lines)) => output.add(it, &it.attributes, text, lines),
+                None => output.add(it, &it.attributes, &it.text, &it.lines),
+            }
+        }
+    } else {
+        let prefix = submodule_prefix(&definitions, &code_items);
+        let partitions = partition_contiguous(&code_items, total_lines, submodule_count);
+        for (index, slice) in partitions.into_iter().enumerate() {
+            output.push(&format!("mod {prefix}{index} {{\nuse super::*;\n"));
+            for (_, it) in slice {
+                if it.alias.is_some() {
+                    output.push(WIDE);
+                }
+                match &it.picked {
+                    Some((text, lines)) => output.add(it, &it.attributes, text, lines),
+                    None => output.add(it, &it.attributes, &it.text, &it.lines),
+                }
+            }
+            output.push(&format!("}}\npub use {prefix}{index}::*;\n"));
+        }
+        for (_, it) in &code_items {
+            if let Some((_, first, own)) = &it.alias {
+                output.push(&format!("{NARROW}pub use self::{first} as {own};\n"));
+            }
         }
     }
     if !entries.is_empty() {
@@ -234,4 +278,62 @@ impl Output {
         debug_assert!(text.ends_with('\n'));
         self.push(text);
     }
+}
+
+/// Picks a module name prefix (`m_`, `m__`, ...) that cannot collide with any emitted function name.
+fn submodule_prefix(definitions: &[Written], code_items: &[(&Item, &Written)]) -> String {
+    let mut prefix = "m_".to_owned();
+    let has_collision = |candidate: &str| {
+        definitions
+            .iter()
+            .chain(code_items.iter().map(|(_, it)| *it))
+            .any(|it| {
+                it.text
+                    .lines()
+                    .next()
+                    .and_then(|line| line.strip_prefix("pub unsafe fn "))
+                    .and_then(|rest| rest.split('(').next())
+                    .and_then(|name| name.strip_prefix(candidate))
+                    .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+            })
+    };
+    while has_collision(&prefix) {
+        prefix.push('_');
+    }
+    prefix
+}
+
+/// Splits ordered code items into at most `count` non-empty contiguous slices with balanced line counts.
+fn partition_contiguous<'a>(
+    items: &'a [(&'a Item, &'a Written)],
+    total_lines: usize,
+    count: usize,
+) -> Vec<&'a [(&'a Item, &'a Written)]> {
+    let count = count.min(items.len()).max(1);
+    let mut parts = Vec::with_capacity(count);
+    let mut start = 0;
+    let mut seen = 0usize;
+    for part in 0..count - 1 {
+        let target = total_lines.saturating_mul(part + 1) / count;
+        let max_end = items.len() - (count - 1 - part);
+        let mut end = start;
+        while end < max_end {
+            let weight = items[end].1.text.lines().count().max(1);
+            let next = seen + weight;
+            if end > start && next > target && next - target > target.saturating_sub(seen) {
+                break;
+            }
+            seen = next;
+            end += 1;
+            if seen >= target {
+                break;
+            }
+        }
+        parts.push(&items[start..end]);
+        start = end;
+    }
+    if start < items.len() {
+        parts.push(&items[start..]);
+    }
+    parts
 }
