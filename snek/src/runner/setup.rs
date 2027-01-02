@@ -65,7 +65,9 @@ fn key(pins: &Pins, sandbox: &Sandbox, tool_versions: Digest) -> Digest {
 }
 
 fn cc_version(program: &OsStr) -> Result<Digest> {
+    // GCC translates this text, and the same compiler must give the same key in every locale.
     let output = Command::new(program)
+        .env("LC_ALL", "C")
         .arg("--version")
         .stdin(Stdio::null())
         .output()

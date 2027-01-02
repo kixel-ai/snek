@@ -276,7 +276,7 @@ fn hosted_mac_arm64_checks_llvm_and_macos_sdk() {
             is_proving,
             bin.as_os_str(),
             RunnerHost::HostedMacArm64,
-            ToolsSupply::PathOnly,
+            ToolsSupply::Cached,
             None,
             sdkroot,
         )
@@ -284,6 +284,16 @@ fn hosted_mac_arm64_checks_llvm_and_macos_sdk() {
         .map(|it| it.to_string())
         .unwrap_or_default()
     };
+
+    // LLVM on PATH brings its own SDK, as Nix's does, so setup doesn't ask for one. A wrong SDKROOT would still mislead it.
+    let missing_sdk = folder.path().join("no-such-sdk");
+    assert_eq!(run(true, None), "");
+    assert!(run(true, Some(missing_sdk.as_os_str())).contains("macOS SDK"));
+
+    // The bundle's tools have none.
+    for tool in ["clang", "opt", "llvm-link", "llc"] {
+        fs::remove_file(bin.join(tool)).unwrap();
+    }
 
     // Missing both SDKROOT and xcrun fails with SDK diagnostic and "hosted (unproved) runner".
     let err = run(true, None);
@@ -297,7 +307,6 @@ fn hosted_mac_arm64_checks_llvm_and_macos_sdk() {
     crate::stub::install(&bin.join("xcrun"), "exit 1\n").unwrap();
     assert!(run(true, None).contains("macOS SDK"));
 
-    let missing_sdk = folder.path().join("no-such-sdk");
     crate::stub::install(
         &bin.join("xcrun"),
         &format!("echo '{}'\n", missing_sdk.display()),

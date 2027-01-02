@@ -135,6 +135,14 @@ fn cc_version_changes_key_and_fails_on_nonzero_exit() {
     assert_ne!(v1, v2);
     assert!(cc_version(bad.as_os_str()).is_err());
 
+    // It asks in one locale, whatever the caller's is.
+    let locale = root.path().join("cc-locale");
+    crate::stub::install(&locale, "echo \"${LC_ALL-the caller's}\"\n").unwrap();
+    assert_eq!(
+        cc_version(locale.as_os_str()).unwrap(),
+        Digest::of_parts([b"cc".as_slice(), b"C\n", b""])
+    );
+
     let pins = Pins {
         commit: "0".repeat(40),
         compiler: Digest::of(b"compiler"),

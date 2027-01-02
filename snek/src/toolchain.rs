@@ -136,10 +136,13 @@ fn check_programs_for(
                 }
             }
             RunnerHost::HostedLinuxArm64 | RunnerHost::HostedMacArm64 => {
+                // A `clang` on `PATH` finds its own SDK, as Nix's does. Only the bundle's has none.
+                let needs_sdk = host == RunnerHost::HostedMacArm64
+                    && (!llvm_missing.is_empty() || sdkroot.is_some_and(|it| !it.is_empty()));
                 if supply == ToolsSupply::PathOnly {
                     missing.extend(llvm_missing);
                 }
-                if host == RunnerHost::HostedMacArm64 && !has_macos_sdk(path, sdkroot) {
+                if needs_sdk && !has_macos_sdk(path, sdkroot) {
                     missing.push(format!(
                         "macOS SDK (`xcrun --show-sdk-path`), which links the {runner}: run `xcode-select --install`, or run `snek toolchain --unsafe-rust-runner`"
                     ));
